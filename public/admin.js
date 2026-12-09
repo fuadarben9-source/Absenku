@@ -5,14 +5,13 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
   const state = {
-    tab: 'kiosk',
+    tab: 'attendance',
     office: null,
-    kioskSeconds: 0,
-    kioskTimer: null,
     employees: [],
     attendance: null,
     admin: null,
     adminUsers: [],
+    mustChangePassword: false,
     busy: false,
   };
 
@@ -25,22 +24,29 @@
     username: $('#adminUsername'),
     password: $('#adminPassword'),
     adminIdentity: $('#adminIdentity'),
+    defaultPasswordBadge: $('#defaultPasswordBadge'),
+    passwordWarning: $('#passwordWarning'),
+    passwordWarningHint: $('#passwordWarningHint'),
+    changePasswordBtn: $('#changePasswordBtn'),
+    passwordModal: $('#passwordModal'),
+    passwordModalClose: $('#passwordModalClose'),
+    passwordForm: $('#passwordForm'),
+    passwordTarget: $('#passwordTarget'),
+    currentPassword: $('#currentPassword'),
+    newPassword: $('#newPassword'),
+    confirmPassword: $('#confirmPassword'),
+    passwordFormError: $('#passwordFormError'),
+    passwordCancel: $('#passwordCancel'),
+    passwordSave: $('#passwordSave'),
     tabUsers: $('#tabUsers'),
     toast: $('#toast'),
     logout: $('#adminLogout'),
-    kioskQr: $('#kioskQr'),
-    kioskCode: $('#kioskCode'),
-    kioskProgress: $('#kioskProgress'),
-    kioskTimer: $('#kioskTimer'),
-    kioskOfficeName: $('#kioskOfficeName'),
-    kioskOfficeCoords: $('#kioskOfficeCoords'),
-    kioskOfficeRadius: $('#kioskOfficeRadius'),
-    kioskOfficeHours: $('#kioskOfficeHours'),
-    resetQr: $('#resetQr'),
     fromDate: $('#fromDate'),
     toDate: $('#toDate'),
     loadAttendance: $('#loadAttendance'),
     exportCsv: $('#exportCsv'),
+    syncSheets: $('#syncSheets'),
+    sheetsStatus: $('#sheetsStatus'),
     statsGrid: $('#statsGrid'),
     attendanceBody: $('#attendanceBody'),
     attendanceCount: $('#attendanceCount'),
@@ -160,7 +166,6 @@
   }
 
   function showLogin() {
-    stopKioskTimer();
     state.admin = null;
     els.adminView.classList.add('hidden');
     els.loginView.classList.remove('hidden');
@@ -198,6 +203,7 @@
     try {
       const data = await api('/api/admin/login', { method: 'POST', body: { username, password } });
       state.admin = data.admin;
+      state.mustChangePassword = Boolean(data.must_change_password);
       els.password.value = '';
       enterAdmin();
     } catch (error) {
@@ -224,6 +230,92 @@
     return state.admin?.role === 'superadmin';
   }
 
+  function renderPasswordWarning() {
+    const show = Boolean(state.mustChangePassword);
+    els.passwordWarning.classList.toggle('hidden', !show);
+    els.defaultPasswordBadge.classList.toggle('hidden', !show);
+    if (!show) return;
+    els.passwordWarningHint.textContent = isSuperadmin()
+      ? 'Klik “Ganti kata sandi” untuk memperbarui sandi akun Anda sekarang.'
+      : 'Minta superadmin mengganti sandi akun ini, atau ganti sendiri lewat tombol di samping.';
+  }
+
+  function openPasswordModal() {
+    els.passwordFormError.classList.add('hidden');
+    els.passwordForm.reset();
+    const admin = state.admin || {};
+    els.passwordTarget.textContent = `Akun: ${admin.username || '—'} (${admin.role === 'superadmin' ? 'superadmin' : 'admin'})`;
+    els.passwordModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    els.currentPassword.focus();
+  }
+
+  function closePasswordModal() {
+    els.passwordModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  function showPasswordError(message) {
+    els.passwordFormError.textContent = message;
+    els.passwordFormError.classList.remove('hidden');
+  }
+
+  els.changePasswordBtn.addEventListener('click', openPasswordModal);
+  els.passwordModalClose.addEventListener('click', closePasswordModal);
+  els.passwordCancel.addEventListener('click', closePasswordModal);
+  els.passwordModal.addEventListener('click', (event) => {
+    if (event.target === els.passwordModal) closePasswordModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.passwordModal.classList.contains('hidden')) {
+      closePasswordModal();
+    }
+  });
+
+  els.passwordForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    els.passwordFormError.classList.add('hidden');
+
+    const current = els.currentPassword.value;
+    const next = els.newPassword.value;
+    const confirm = els.confirmPassword.value;
+
+    if (next.length < 8) {
+      showPasswordError('Kata sandi baru minimal 8 karakter.');
+      return;
+    }
+    if (next !== confirm) {
+      showPasswordError('Ulangi kata sandi baru dengan tepat sama.');
+      return;
+    }
+    if (next === current) {
+      showPasswordError('Kata sandi baru harus berbeda dari kata sandi saat ini.');
+      return;
+    }
+
+    els.passwordSave.disabled = true;
+    els.passwordSave.textContent = 'Menyimpan…';
+    try {
+      const data = await api('/api/admin/change-password', {
+        method: 'POST',
+        body: { current_password: current, new_password: next },
+      });
+      state.mustChangePassword = false;
+      renderPasswordWarning();
+      closePasswordModal();
+      toast(data.message || 'Kata sandi berhasil diganti.', 'success');
+    } catch (error) {
+      if (error.status === 401) {
+        showPasswordError(error.message || 'Kata sandi saat ini salah.');
+      } else {
+        showPasswordError(error.message);
+      }
+    } finally {
+      els.passwordSave.disabled = false;
+      els.passwordSave.textContent = 'Simpan kata sandi';
+    }
+  });
+
   function enterAdmin() {
     if (!state.admin) {
       showLogin();
@@ -236,11 +328,13 @@
     els.adminIdentity.classList.toggle('badge-warn', superadmin);
     els.adminIdentity.classList.toggle('badge-neutral', !superadmin);
     els.tabUsers.classList.toggle('hidden', !superadmin);
+    renderPasswordWarning();
+    loadSheetsStatus();
 
     if (!els.fromDate.value) els.fromDate.value = todayKey();
     if (!els.toDate.value) els.toDate.value = els.fromDate.value;
-    if (state.tab === 'users' && !superadmin) state.tab = 'kiosk';
-    setTab(state.tab || 'kiosk');
+    if (state.tab === 'users' && !superadmin) state.tab = 'attendance';
+    setTab(state.tab || 'attendance');
   }
 
   /* ------------------------------ Tabs -------------------------------- */
@@ -250,7 +344,7 @@
   });
 
   function setTab(tab) {
-    if (tab === 'users' && !isSuperadmin()) tab = 'kiosk';
+    if (tab === 'users' && !isSuperadmin()) tab = 'attendance';
     state.tab = tab;
     $$('.admin-tabs button').forEach((button) => {
       button.classList.toggle('is-active', button.dataset.tab === tab);
@@ -258,73 +352,12 @@
     $$('[data-panel]').forEach((panel) => {
       panel.classList.toggle('hidden', panel.dataset.panel !== tab);
     });
-    stopKioskTimer();
 
-    if (tab === 'kiosk') loadKiosk();
     if (tab === 'attendance') loadAttendance();
     if (tab === 'employees') loadEmployees();
     if (tab === 'settings') loadOffice();
     if (tab === 'users') loadAdminUsers();
   }
-
-  /* ------------------------------ Kiosk ------------------------------- */
-
-  async function loadKiosk() {
-    try {
-      const data = await api('/api/admin/qr');
-      state.office = data.office;
-      els.kioskQr.src = data.qr;
-      els.kioskCode.textContent = data.code;
-      els.kioskOfficeName.textContent = data.office.name;
-      els.kioskOfficeCoords.textContent = `${Number(data.office.lat).toFixed(5)}, ${Number(data.office.lng).toFixed(5)}`;
-      els.kioskOfficeRadius.textContent = `Radius absensi ${data.office.radius_m} m`;
-      els.kioskOfficeHours.textContent = `Jam kerja ${data.office.work_start} – ${data.office.work_end}`;
-      state.kioskSeconds = data.secondsLeft;
-      updateKioskTimer();
-      startKioskTimer();
-    } catch (error) {
-      fail(error);
-      els.kioskTimer.textContent = 'Gagal memuat QR.';
-    }
-  }
-
-  function startKioskTimer() {
-    stopKioskTimer();
-    state.kioskTimer = setInterval(() => {
-      state.kioskSeconds -= 1;
-      if (state.kioskSeconds <= 0) {
-        stopKioskTimer();
-        loadKiosk();
-        return;
-      }
-      updateKioskTimer();
-    }, 1000);
-  }
-
-  function stopKioskTimer() {
-    if (state.kioskTimer) clearInterval(state.kioskTimer);
-    state.kioskTimer = null;
-  }
-
-  function updateKioskTimer() {
-    const seconds = Math.max(0, state.kioskSeconds);
-    els.kioskProgress.style.width = `${Math.max(2, (seconds / 60) * 100)}%`;
-    els.kioskTimer.textContent = `Berlaku ${seconds} detik · QR berganti otomatis`;
-    els.kioskTimer.style.color = seconds <= 10 ? '#be123c' : '';
-  }
-
-  els.resetQr.addEventListener('click', async () => {
-    if (!window.confirm('Reset kunci QR? Semua QR yang sedang tampil akan langsung tidak berlaku.')) {
-      return;
-    }
-    try {
-      const data = await api('/api/admin/reset-qr', { method: 'POST' });
-      toast(data.message || 'Kunci QR berhasil direset.', 'success');
-      loadKiosk();
-    } catch (error) {
-      fail(error);
-    }
-  });
 
   /* ------------------------------ Data absensi ------------------------ */
 
@@ -506,6 +539,55 @@
       fail(error);
     } finally {
       els.exportCsv.disabled = false;
+    }
+  });
+
+  /* ------------------------------ Google Sheets ----------------------- */
+
+  async function loadSheetsStatus() {
+    try {
+      const data = await api('/api/admin/sheets/status');
+      if (data.configured) {
+        els.sheetsStatus.textContent =
+          'Google Sheets: tersambung. Klik “Sinkronkan ke Sheets” untuk mengirim rekap rentang tanggal ini.';
+      } else {
+        els.sheetsStatus.textContent =
+          'Google Sheets: belum diatur. Set secret SHEETS_WEBHOOK_URL (lihat README) lalu deploy ulang.';
+      }
+      els.syncSheets.disabled = !data.configured;
+    } catch {
+      els.sheetsStatus.textContent = 'Google Sheets: status tidak tersedia.';
+    }
+  }
+
+  els.syncSheets.addEventListener('click', async () => {
+    const from = els.fromDate.value;
+    const to = els.toDate.value;
+    if (!from || !to) {
+      toast('Pilih tanggal terlebih dahulu.', 'error');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Kirim rekap ${from} sampai ${to} ke Google Sheets? Baris dengan tanggal yang sama akan diperbarui.`
+      )
+    ) {
+      return;
+    }
+    els.syncSheets.disabled = true;
+    const label = els.syncSheets.textContent;
+    els.syncSheets.textContent = 'Mengirim…';
+    try {
+      const data = await api(
+        `/api/admin/sync-sheets?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+        { method: 'POST' }
+      );
+      toast(data.message || `${data.synced || 0} baris disinkronkan.`, 'success');
+    } catch (error) {
+      fail(error);
+    } finally {
+      els.syncSheets.disabled = false;
+      els.syncSheets.textContent = label;
     }
   });
 
@@ -925,7 +1007,6 @@
       });
       state.office = data.office;
       toast('Pengaturan kantor disimpan.', 'success');
-      if (state.tab === 'kiosk') loadKiosk();
     } catch (error) {
       fail(error);
     } finally {
@@ -964,16 +1045,11 @@
 
   /* ------------------------------ Init -------------------------------- */
 
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.tab === 'kiosk' && !els.adminView.classList.contains('hidden')) {
-      loadKiosk();
-    }
-  });
-
   (async () => {
     try {
       const data = await api('/api/admin/me');
       state.admin = data.admin;
+      state.mustChangePassword = Boolean(data.must_change_password);
       enterAdmin();
     } catch {
       showLogin();

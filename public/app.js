@@ -9,15 +9,12 @@
     status: null,
     office: null,
     position: null,
-    qrToken: null,
     photo: null,
     step: 1,
     type: 'in',
     busy: false,
-    qrStream: null,
     selfieStream: null,
-    qrRaf: null,
-    lastQrScan: { value: '', at: 0 },
+    selfieStarting: false,
     clockTimer: null,
     submitting: false,
   };
@@ -60,15 +57,6 @@
     modal: $('#modal'),
     modalEyebrow: $('#modalEyebrow'),
     modalClose: $('#modalClose'),
-    qrBox: $('#qrBox'),
-    qrVideo: $('#qrVideo'),
-    qrCanvas: $('#qrCanvas'),
-    qrPlaceholder: $('#qrPlaceholder'),
-    qrStart: $('#qrStart'),
-    qrStop: $('#qrStop'),
-    qrInput: $('#qrInput'),
-    qrManual: $('#qrManual'),
-    qrStatus: $('#qrStatus'),
     next1: $('#next1'),
     selfieBox: $('#selfieBox'),
     selfieVideo: $('#selfieVideo'),
@@ -80,8 +68,6 @@
     selfieRetake: $('#selfieRetake'),
     selfieUpload: $('#selfieUpload'),
     selfieStatus: $('#selfieStatus'),
-    next2: $('#next2'),
-    back2: $('#back2'),
     back3: $('#back3'),
     locDistance: $('#locDistance'),
     locAccuracy: $('#locAccuracy'),
@@ -90,7 +76,6 @@
     locStatus: $('#locStatus'),
     locRefresh: $('#locRefresh'),
     submitAbsen: $('#submitAbsen'),
-    reviewQr: $('#reviewQr'),
     reviewPhoto: $('#reviewPhoto'),
   };
 
@@ -347,7 +332,7 @@
       badge.textContent = 'Belum absen';
       els.absenBtn.disabled = false;
       els.absenBtn.textContent = 'Absen Masuk';
-      els.absenHint.textContent = 'Pindai QR kantor, ambil selfie, lalu kirim lokasi Anda.';
+      els.absenHint.textContent = 'Ambil selfie, lalu kirim lokasi Anda.';
     }
 
     renderHistory(data.history);
@@ -455,16 +440,11 @@
   function openModal() {
     if (!state.status || state.status.today.complete) return;
     state.type = state.status.today.checkIn ? 'out' : 'in';
-    state.qrToken = null;
     state.photo = null;
     state.position = null;
     state.busy = false;
-    state.lastQrScan = { value: '', at: 0 };
 
     els.modalEyebrow.textContent = state.type === 'in' ? 'Absen masuk' : 'Absen keluar';
-    els.qrInput.value = '';
-    els.qrStatus.textContent = '';
-    els.qrStatus.className = 'status-line';
     els.selfieStatus.textContent = '';
     els.selfieStatus.className = 'status-line';
     els.locStatus.textContent = '';
@@ -475,7 +455,6 @@
     els.locFill.style.width = '0%';
     els.locFill.style.background = '';
     els.locFill.style.display = 'none';
-    els.reviewQr.textContent = '—';
     els.reviewPhoto.textContent = '—';
     els.selfiePreview.removeAttribute('src');
     els.selfieBox.classList.remove('has-photo', 'is-active');
@@ -483,22 +462,18 @@
     els.selfieRetake.classList.add('hidden');
     els.selfieStart.classList.remove('hidden');
     els.next1.disabled = true;
-    els.next2.disabled = true;
     els.submitAbsen.disabled = true;
     els.submitAbsen.textContent = 'Kirim absensi';
 
     els.modal.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     goStep(1);
-    startQrCamera(true);
   }
 
   function closeModal() {
     els.modal.classList.add('hidden');
     document.body.style.overflow = '';
-    stopQrCamera();
     stopSelfieCamera();
-    state.qrToken = null;
     state.photo = null;
   }
 
@@ -514,29 +489,18 @@
       chip.classList.toggle('is-done', n < step);
     }
 
-    if (step === 2) {
-      stopQrCamera();
-      els.next1.disabled = !state.qrToken;
+    if (step === 1) {
+      els.next1.disabled = !state.photo;
       if (state.photo) {
         showSelfiePreview();
       } else {
         startSelfieCamera(true);
       }
-    } else if (step === 3) {
+    } else if (step === 2) {
       stopSelfieCamera();
-      els.next2.disabled = !state.photo;
-      els.reviewQr.textContent = state.qrToken ? maskCode(state.qrToken) : '—';
       els.reviewPhoto.textContent = state.photo ? 'Siap dikirim' : '—';
       refreshModalLocation();
-    } else {
-      stopSelfieCamera();
     }
-  }
-
-  function maskCode(code) {
-    if (!code) return '—';
-    const parts = code.split('-');
-    return parts.length >= 3 ? `${parts[0]}-${parts[1]}-${parts[2]}` : code;
   }
 
   els.absenBtn.addEventListener('click', openModal);
@@ -549,162 +513,28 @@
   });
 
   els.next1.addEventListener('click', () => goStep(2));
-  els.next2.addEventListener('click', () => goStep(3));
-  els.back2.addEventListener('click', () => goStep(1));
-  els.back3.addEventListener('click', () => goStep(2));
-
-  /* ------------------------------ QR camera --------------------------- */
-
-  async function startQrCamera(silent = false) {
-    if (state.qrStream) return;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatus(els.qrStatus, 'Kamera tidak didukung browser. Masukkan kode manual di bawah.', 'err');
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
-      });
-      if (els.modal.classList.contains('hidden') || state.step !== 1) {
-        stopStream(stream);
-        return;
-      }
-      state.qrStream = stream;
-      els.qrVideo.srcObject = stream;
-      await els.qrVideo.play();
-      els.qrBox.classList.add('is-active');
-      els.qrStart.classList.add('hidden');
-      els.qrStop.classList.remove('hidden');
-      if (!silent) setStatus(els.qrStatus, 'Arahkan kamera ke QR kantor…');
-      scanQrLoop();
-    } catch (error) {
-      stopQrCamera();
-      setStatus(
-        els.qrStatus,
-        'Kamera tidak dapat diakses. Izinkan kamera (wajib localhost/HTTPS) atau masukkan kode manual.',
-        'err'
-      );
-    }
-  }
-
-  function stopQrCamera() {
-    if (state.qrRaf) cancelAnimationFrame(state.qrRaf);
-    state.qrRaf = null;
-    if (state.qrStream) {
-      stopStream(state.qrStream);
-      state.qrStream = null;
-    }
-    els.qrVideo.srcObject = null;
-    els.qrBox.classList.remove('is-active');
-    els.qrStart.classList.remove('hidden');
-    els.qrStop.classList.add('hidden');
-  }
-
-  function scanQrLoop() {
-    const canvas = els.qrCanvas;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    let last = 0;
-
-    const tick = (timestamp) => {
-      if (!state.qrStream) return;
-      state.qrRaf = requestAnimationFrame(tick);
-      if (timestamp - last < 130) return;
-      last = timestamp;
-
-      const video = els.qrVideo;
-      if (video.readyState < 2 || !video.videoWidth) return;
-      const scale = Math.min(1, 480 / video.videoWidth);
-      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-      try {
-        const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        if (typeof window.jsQR !== 'function') return;
-        const result = window.jsQR(image.data, image.width, image.height, {
-          inversionAttempts: 'dontInvert',
-        });
-        if (result?.data) {
-          const now = Date.now();
-          const same = result.data === state.lastQrScan.value && now - state.lastQrScan.at < 4000;
-          if (!same) {
-            state.lastQrScan = { value: result.data, at: now };
-            handleQr(result.data, 'scan');
-          }
-        }
-      } catch {
-        /* frame tidak terbaca, coba lagi */
-      }
-    };
-
-    state.qrRaf = requestAnimationFrame(tick);
-  }
-
-  async function handleQr(rawValue, source) {
-    const value = String(rawValue || '').trim();
-    if (!value) return;
-    if (source === 'manual') {
-      els.qrInput.value = value.toUpperCase();
-    }
-    setStatus(els.qrStatus, 'Memeriksa QR…', '');
-    els.qrManual.disabled = true;
-    try {
-      const data = await api('/api/validate-qr', { method: 'POST', body: { qr: value } });
-      state.qrToken = value.toUpperCase();
-      state.office = data.office;
-      els.qrInput.value = value.toUpperCase();
-      els.next1.disabled = false;
-      setStatus(els.qrStatus, `QR kantor valid: ${data.office.name}.`, 'ok');
-      stopQrCamera();
-      toast('QR terverifikasi.', 'success');
-    } catch (error) {
-      state.qrToken = null;
-      els.next1.disabled = true;
-      setStatus(els.qrStatus, error.message, 'err');
-      if (source === 'scan') {
-        // Biarkan kamera menyala agar QR terbaru bisa langsung dipindai.
-        setTimeout(() => {
-          if (state.qrStream) setStatus(els.qrStatus, 'Arahkan kamera ke QR kantor terbaru…', '');
-        }, 3500);
-      }
-    } finally {
-      els.qrManual.disabled = false;
-    }
-  }
+  els.back3.addEventListener('click', () => goStep(1));
 
   function setStatus(node, message, kind = '') {
     node.textContent = message;
     node.className = `status-line${kind ? ` ${kind}` : ''}`;
   }
 
-  els.qrStart.addEventListener('click', () => startQrCamera(false));
-  els.qrStop.addEventListener('click', () => {
-    stopQrCamera();
-    setStatus(els.qrStatus, 'Kamera dimatikan. Masukkan kode manual bila perlu.', '');
-  });
-  els.qrManual.addEventListener('click', () => handleQr(els.qrInput.value, 'manual'));
-  els.qrInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      handleQr(els.qrInput.value, 'manual');
-    }
-  });
-
   /* ------------------------------ Selfie ------------------------------ */
 
   async function startSelfieCamera(silent = false) {
-    if (state.selfieStream || state.photo) return;
+    if (state.selfieStream || state.photo || state.selfieStarting) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus(els.selfieStatus, 'Kamera tidak didukung. Gunakan unggah foto di bawah.', 'err');
       return;
     }
+    state.selfieStarting = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: { facingMode: { ideal: 'user' }, width: { ideal: 1280 }, height: { ideal: 960 } },
       });
-      if (els.modal.classList.contains('hidden') || state.step !== 2 || state.photo) {
+      if (els.modal.classList.contains('hidden') || state.step !== 1 || state.photo) {
         stopStream(stream);
         return;
       }
@@ -725,6 +555,8 @@
         'Kamera tidak dapat diakses. Izinkan kamera (wajib localhost/HTTPS) atau unggah foto.',
         'err'
       );
+    } finally {
+      state.selfieStarting = false;
     }
   }
 
@@ -746,7 +578,7 @@
     els.selfieStart.classList.add('hidden');
     els.selfieCapture.classList.add('hidden');
     els.selfieRetake.classList.remove('hidden');
-    els.next2.disabled = false;
+    els.next1.disabled = false;
     setStatus(els.selfieStatus, 'Selfie siap. Lanjut untuk mengirim absensi.', 'ok');
   }
 
@@ -775,7 +607,7 @@
     els.selfiePreview.classList.add('hidden');
     els.selfieBox.classList.remove('has-photo');
     els.selfieRetake.classList.add('hidden');
-    els.next2.disabled = true;
+    els.next1.disabled = true;
     els.selfieStatus.textContent = '';
     els.selfieStatus.className = 'status-line';
     startSelfieCamera(false);
@@ -836,11 +668,11 @@
 
     try {
       const pos = await position();
-      if (state.step !== 3 || els.modal.classList.contains('hidden')) return;
+      if (state.step !== 2 || els.modal.classList.contains('hidden')) return;
       updateMainDistance(pos);
       renderModalLocation(pos);
     } catch (error) {
-      if (state.step !== 3 || els.modal.classList.contains('hidden')) return;
+      if (state.step !== 2 || els.modal.classList.contains('hidden')) return;
       els.locDistance.textContent = 'Lokasi tidak tersedia';
       els.locFill.style.width = '0%';
       els.locFill.style.display = 'block';
@@ -884,7 +716,7 @@
       const accuracy = Math.max(0, state.position.coords.accuracy || 0);
       inside = distance !== null && distance <= state.office.radius_m + Math.min(accuracy, 30);
     }
-    els.submitAbsen.disabled = !(state.qrToken && state.photo && inside && !state.busy);
+    els.submitAbsen.disabled = !(state.photo && inside && !state.busy);
   }
 
   els.locRefresh.addEventListener('click', refreshModalLocation);
@@ -893,14 +725,9 @@
 
   async function submitAttendance() {
     if (state.busy) return;
-    if (!state.qrToken) {
-      setStatus(els.locStatus, 'QR kantor belum diverifikasi.', 'err');
-      goStep(1);
-      return;
-    }
     if (!state.photo) {
       setStatus(els.locStatus, 'Selfie belum diambil.', 'err');
-      goStep(2);
+      goStep(1);
       return;
     }
     if (!state.position) {
@@ -917,7 +744,6 @@
       const data = await api('/api/attendance', {
         method: 'POST',
         body: {
-          qr: state.qrToken,
           lat: state.position.coords.latitude,
           lng: state.position.coords.longitude,
           accuracy: state.position.coords.accuracy || 0,
@@ -933,16 +759,6 @@
         closeModal();
         showLogin();
         toast('Sesi berakhir. Silakan masuk kembali.', 'error');
-        return;
-      }
-      if (error.status === 422 && /QR code/i.test(error.message)) {
-        state.qrToken = null;
-        els.next1.disabled = true;
-        els.qrInput.value = '';
-        setStatus(els.qrStatus, 'QR sudah kedaluwarsa. Pindai ulang QR kantor yang terbaru.', 'err');
-        goStep(1);
-        startQrCamera(true);
-        toast('QR kedaluwarsa, silakan pindai ulang.', 'error');
         return;
       }
       setStatus(els.locStatus, error.message, 'err');

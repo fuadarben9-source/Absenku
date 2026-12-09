@@ -150,10 +150,6 @@ function seedAdmins() {
 }
 
 function seed() {
-  if (!getSetting('qr_secret')) {
-    setSetting('qr_secret', crypto.randomBytes(32).toString('hex'));
-  }
-
   const officeCount = db.prepare('SELECT COUNT(*) AS total FROM offices').get().total;
   if (!officeCount) {
     db.prepare(

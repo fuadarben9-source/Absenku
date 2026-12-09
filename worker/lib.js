@@ -6,8 +6,6 @@
  */
 
 const enc = new TextEncoder();
-const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-export const QR_WINDOW_MS = 60 * 1000;
 
 const IMAGE_TYPES = {
   jpg: 'image/jpeg',
@@ -131,15 +129,6 @@ function timingSafeEqualBytes(a, b) {
   return diff === 0;
 }
 
-function safeEqualText(a, b) {
-  const left = String(a);
-  const right = String(b);
-  if (left.length !== right.length) return false;
-  let diff = 0;
-  for (let i = 0; i < left.length; i += 1) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
-  return diff === 0;
-}
-
 /* --------------------------- Kata sandi ------------------------------- */
 
 const PBKDF2_ITERATIONS = 10000;
@@ -172,61 +161,6 @@ export async function verifyPassword(password, stored) {
   if (!salt.length || !expected.length) return false;
   const candidate = await pbkdf2(password, salt, iterations);
   return timingSafeEqualBytes(candidate, expected);
-}
-
-/* --------------------------------- QR --------------------------------- */
-
-const hmacKeys = new Map();
-
-function hmacKey(secret) {
-  if (!hmacKeys.has(secret)) {
-    hmacKeys.set(
-      secret,
-      crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
-        'sign',
-      ])
-    );
-  }
-  return hmacKeys.get(secret);
-}
-
-async function codeForSlot(secret, slot) {
-  const key = await hmacKey(secret);
-  const signature = new Uint8Array(
-    await crypto.subtle.sign('HMAC', key, enc.encode(`absensi-kantor:${slot}`))
-  );
-  let code = '';
-  for (let i = 0; i < 6; i += 1) code += ALPHABET[signature[i] % ALPHABET.length];
-  return code;
-}
-
-export async function createQr(secret, officeId) {
-  const now = Date.now();
-  const slot = Math.floor(now / QR_WINDOW_MS);
-  const code = await codeForSlot(secret, slot);
-  return {
-    code,
-    payload: `ABS-${officeId}-${code}`,
-    secondsLeft: Math.max(1, Math.ceil((QR_WINDOW_MS - (now % QR_WINDOW_MS)) / 1000)),
-  };
-}
-
-export async function verifyQr(secret, officeId, input) {
-  if (typeof input !== 'string') return false;
-  const raw = input.trim().toUpperCase().replace(/\s+/g, '');
-  if (!raw) return false;
-
-  let code = raw;
-  const full = /^ABS-(\d+)-([A-Z0-9]{6})$/.exec(raw);
-  if (full) {
-    if (Number(full[1]) !== Number(officeId)) return false;
-    code = full[2];
-  }
-  if (!/^[A-Z0-9]{6}$/.test(code)) return false;
-
-  const slot = Math.floor(Date.now() / QR_WINDOW_MS);
-  const candidates = await Promise.all([codeForSlot(secret, slot), codeForSlot(secret, slot - 1)]);
-  return candidates.some((candidate) => safeEqualText(code, candidate));
 }
 
 /* ------------------------------- Cookie ------------------------------- */

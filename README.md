@@ -1,6 +1,6 @@
-# AbsenKu — Aplikasi Absensi Selfie, GPS & QR
+# AbsenKu — Aplikasi Absensi Selfie & GPS
 
-Aplikasi absensi karyawan berbasis web. Setiap absensi diverifikasi dengan **QR kantor yang berganti otomatis**, **selfie**, dan **lokasi GPS** yang harus berada di dalam radius kantor.
+Aplikasi absensi karyawan berbasis web. Setiap absensi diverifikasi dengan **selfie** dan **lokasi GPS** yang harus berada di dalam radius kantor. Tanpa barcode/QR — cukup selfie dan kirim.
 
 Tersedia dua cara menjalankan:
 
@@ -18,25 +18,23 @@ Tersedia dua cara menjalankan:
 **Karyawan**
 - Masuk dengan NIP + PIN.
 - Absen masuk & keluar otomatis (satu kali per hari).
-- Pindai QR kantor lewat kamera atau masukkan kode manual.
 - Selfie langsung dari kamera (tersedia fallback unggah foto).
 - Deteksi GPS real-time, jarak ke kantor, dan validasi radius di server.
 - Ringkasan kehadiran bulan ini, status terlambat, dan riwayat 7 hari.
 - Tampilan responsif untuk HP maupun desktop.
 
 **Admin**
-- Kiosk QR: QR besar yang berganti tiap 60 detik + kode manual.
 - Rekap absensi per rentang tanggal dengan statistik hadir/terlambat/belum absen.
 - Unduh rekap CSV (siap dibuka di Excel).
+- **Sinkronkan rekap ke Google Sheets** — otomatis setiap ada absensi baru, atau manual per rentang tanggal.
+- Peringatan di panel bila akun masih memakai kata sandi bawaan + menu ganti kata sandi sendiri.
 - Kelola karyawan (tambah, edit, reset PIN, aktif/nonaktif).
 - Semua akun admin memiliki panel yang sama; **superadmin** dapat menambah, mengubah, menonaktifkan, dan menghapus akun admin lain.
 - Pengaturan kantor: koordinat, radius GPS, zona waktu, jam masuk/pulang.
-- Reset kunci QR (membatalkan semua QR lama).
 
 **Teknis**
 - **Node:** database SQLite bawaan Node (`node:sqlite`) — tanpa server database terpisah.
 - **Cloudflare:** Cloudflare Workers + D1 (SQL) + Workers KV (foto), tanpa server yang perlu dinyalakan.
-- QR ditandatangani HMAC-SHA256, berganti tiap menit; kode kedaluwarsa tidak bisa dipakai ulang.
 - PIN/kata sandi disimpan sebagai hash `scrypt` (Node) atau PBKDF2-SHA256 (Cloudflare), masing-masing dengan salt.
 - Foto hanya bisa diakses oleh sesi yang login (karyawan hanya foto miliknya).
 - Validasi jarak, ukuran/format foto, dan validasi input dilakukan di server.
@@ -73,9 +71,11 @@ Buka:
 | Nama pengguna | Kata sandi     | Peran        | Kemampuan |
 | ------------- | -------------- | ------------ | --------- |
 | `superadmin`  | `superadmin123` | Superadmin  | Semua fitur admin + kelola akun admin |
-| `admin`       | `admin123`      | Admin       | Absensi, karyawan, QR, pengaturan |
+| `admin`       | `admin123`      | Admin       | Absensi, karyawan, pengaturan |
 
 Ubah kata sandi lewat `SUPERADMIN_PASSWORD` / `ADMIN_PASSWORD` sebelum dipakai sungguhan, atau tambah/ubah akun di **Panel Admin → Akun Admin** (khusus superadmin).
+
+> Saat login dengan kata sandi bawaan, panel admin menampilkan **peringatan keamanan** dan tombol **Ganti kata sandi**. Peringatan hilang setelah sandi diganti.
 
 > Pada versi **Node**, variabel `SUPERADMIN_PASSWORD`/`ADMIN_PASSWORD` menyinkronkan kata sandi akun bawaan setiap server start. Pada versi **Cloudflare**, nilai itu hanya dipakai saat seed pertama; setelah itu gunakan menu **Akun Admin** untuk mengganti kata sandi.
 
@@ -121,13 +121,48 @@ npx wrangler deploy    # deploy ulang setelah perubahan
 
 > Foto pada versi Cloudflare disimpan di Workers KV (batas gratis 1 GB). Untuk volume besar, ganti binding `PHOTOS` ke R2 setelah R2 diaktifkan di dashboard Cloudflare.
 
+## Sinkronisasi Google Sheets
+
+Rekap absensi bisa dikirim otomatis ke spreadsheet **Absensi** milik Anda:
+
+<https://docs.google.com/spreadsheets/d/1Ar-oE0quXRihqbBmGofLiRbDrMRM0v9VYZovdc0K6uw/edit>
+
+Alurnya: AbsenKu → webhook Google Apps Script → spreadsheet. Baris dengan **Tanggal + NIP** yang sama akan diperbarui, bukan diduplikasi.
+
+### 1. Pasang Apps Script (sekali saja, ±2 menit)
+
+1. Buka spreadsheet di atas → menu **Ekstensi → Apps Script**.
+2. Hapus isi `Code.gs`, tempel seluruh isi [`google-apps-script/Code.gs`](google-apps-script/Code.gs), lalu **Simpan**.
+3. *(Disarankan)* **Project Settings → Script Properties → Add script property**:
+   - `TOKEN` = teks acak, misalnya hasil `openssl rand -hex 24`.
+4. **Deploy → New deployment → Web app**:
+   - **Execute as:** `Me`
+   - **Who has access:** `Anyone` *(wajib, agar Worker bisa memanggilnya tanpa login Google; akses dilindungi `TOKEN`)*
+5. Salin URL deployment yang berakhiran **`/exec`**.
+
+### 2. Hubungkan AbsenKu
+
+```bash
+npx wrangler secret put SHEETS_WEBHOOK_URL    # tempel URL /exec
+npx wrangler secret put SHEETS_WEBHOOK_TOKEN  # tempel nilai TOKEN (jika dipakai)
+```
+
+Untuk versi Node, set `SHEETS_WEBHOOK_URL` dan `SHEETS_WEBHOOK_TOKEN` di `.env`.
+
+Setelah itu:
+
+- Setiap absensi masuk/keluar otomatis mengirim ulang rekap hari tersebut ke Sheets.
+- Kirim manual: **Panel Admin → Data Absensi → pilih rentang tanggal → Sinkronkan ke Sheets**.
+- Status koneksi tampil di atas tabel absensi.
+
+> Link foto di spreadsheet mengarah ke `/uploads/...` yang hanya bisa dibuka oleh sesi admin yang sedang login (foto bersifat privat). Buka dari browser tempat Anda login ke panel admin.
+
 ## Langkah pertama (penting)
 
 1. Masuk ke **Panel Admin → Pengaturan**.
 2. Buka halaman tersebut di lokasi kantor, tekan **“Gunakan lokasi saya”**, atau isi latitude/longitude manual.
 3. Sesuaikan **radius** (default 200 m), **jam masuk/pulang**, dan **zona waktu**, lalu simpan.
-4. Buka **QR Kiosk** — tampilkan halaman ini di layar/tablet kantor.
-5. Karyawan membuka aplikasi di HP, login, tekan **Absen Masuk**, pindai QR, ambil selfie, izinkan lokasi, lalu kirim.
+4. Karyawan membuka aplikasi di HP, login, tekan **Absen Masuk**, ambil selfie, izinkan lokasi, lalu kirim.
 
 Jarak divalidasi ulang di server. Toleransi tambahan mengikuti akurasi GPS maksimal 30 m, sehingga pengukuran yang sedikit meleset masih dapat diterima.
 
@@ -189,6 +224,8 @@ Semua konfigurasi opsional. Untuk `.env`, jalankan dengan `npm run start:env`; a
 | `ADMIN_PASSWORD`      | `admin123`       | Kata sandi akun `admin`. **Wajib diganti.** |
 | `SSL_KEY`             | —                | Path private key PEM; aktifkan HTTPS bila diisi bersama `SSL_CERT`. |
 | `SSL_CERT`            | —                | Path sertifikat PEM. |
+| `SHEETS_WEBHOOK_URL`  | —                | URL Web App Apps Script (`/exec`) untuk sinkronisasi Google Sheets. |
+| `SHEETS_WEBHOOK_TOKEN`| —                | Token rahasia yang sama dengan Script Property `TOKEN` di Apps Script. |
 
 > Tabel di atas berlaku untuk versi **Node**. Untuk versi Cloudflare, gunakan `npx wrangler secret put NAMA_SECRET`; binding D1/KV diatur di `wrangler.toml`.
 
@@ -205,18 +242,17 @@ npm start
 ```
 server.js            API Express, sesi, validasi absensi, rute admin
 src/db.js            Skema SQLite, seed data, hash & verifikasi PIN
-src/qr.js            Pembuatan & verifikasi QR dinamis (HMAC)
 src/util.js          Haversine, tanggal/zona waktu, penyimpanan selfie, CSV
 worker/index.js      Versi Cloudflare Workers (router API + aset statis)
 worker/db.js         Skema D1, seed data, helper query
-worker/lib.js        Hash PBKDF2, QR HMAC, cookie, selfie KV (Web Crypto)
+worker/lib.js        Hash PBKDF2, cookie, selfie KV (Web Crypto)
 wrangler.toml        Konfigurasi deploy Workers, D1, dan KV
+google-apps-script/Code.gs  Webhook penerima rekap untuk Google Sheets
 public/index.html    Halaman karyawan
-public/app.js        Alur login, QR scanner, selfie, GPS, submit
+public/app.js        Alur login, selfie, GPS, submit
 public/admin.html    Panel admin
-public/admin.js      Kiosk QR, rekap, karyawan, pengaturan
+public/admin.js      Rekap, karyawan, pengaturan
 public/style.css     Desain responsif (karyawan & admin)
-public/vendor/jsqr.js  Library pemindai QR (jsQR, Apache-2.0)
 data/absensi.db      Database Node (dibuat otomatis)
 uploads/             Foto selfie Node (dibuat otomatis)
 ```
@@ -227,16 +263,16 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | --- | --- | --- |
 | `POST /api/login` | publik | Login karyawan (NIP + PIN). |
 | `GET /api/status` | karyawan | Status hari ini, kantor, riwayat, ringkasan bulan. |
-| `POST /api/validate-qr` | karyawan | Validasi kode QR kantor. |
-| `POST /api/attendance` | karyawan | Kirim absensi (QR + selfie + GPS). |
+| `POST /api/attendance` | karyawan | Kirim absensi (selfie + GPS). |
 | `POST /api/admin/login` | publik | Login admin/superadmin (nama pengguna + kata sandi). |
-| `GET /api/admin/qr` | admin | QR kiosk terbaru. |
 | `GET /api/admin/attendance` | admin | Rekap per rentang tanggal + statistik. |
 | `GET /api/admin/export` | admin | Unduh CSV. |
+| `POST /api/admin/change-password` | admin | Ganti kata sandi akun sendiri. |
+| `GET /api/admin/sheets/status` | admin | Status koneksi Google Sheets. |
+| `POST /api/admin/sync-sheets` | admin | Kirim rekap rentang tanggal ke Google Sheets. |
 | `GET/POST/PUT/DELETE /api/admin/employees` | admin | Kelola karyawan. |
 | `GET/POST/PUT/DELETE /api/admin/users` | superadmin | Kelola akun admin. |
 | `GET/PUT /api/admin/office` | admin | Pengaturan kantor. |
-| `POST /api/admin/reset-qr` | admin | Reset kunci QR. |
 
 ## Data & backup
 
@@ -260,7 +296,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 - **Segera ganti kata sandi default** (`superadmin123` / `admin123`) dan PIN karyawan sebelum dipakai sungguhan — apalagi jika URL-nya publik.
 - Gunakan HTTPS di produksi; jangan mengekspos panel admin ke internet tanpa perlindungan tambahan (VPN/IP allowlist). Cloudflare Workers sudah HTTPS, tetapi panel admin tetap dapat diakses publik.
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
-- QR berlaku ±60 detik (kode jendela sebelumnya masih diterima saat pergantian). Karyawan yang sudah berada di radius tetap perlu selfie.
+- Verifikasi absensi hanya selfie + radius GPS; tidak ada barcode/QR. Foto karyawan tetap perlu diperiksa bila audit ketat.
 - GPS dapat dimanipulasi pada perangkat yang di-root/jailbreak. Untuk kebutuhan audit tinggi, tambahkan verifikasi perangkat/attestation.
 - Belum ada modul cuti, lembur, shift, atau integrasi penggajian.
 - Login dibatasi per IP (maksimal 10 percobaan per 10 menit); untuk produksi besar gunakan penyimpanan rate-limit terpusat.
@@ -272,7 +308,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 | Kamera tidak muncul | Buka lewat `localhost` atau HTTPS, izinkan kamera di browser, tutup aplikasi lain yang memakai kamera. |
 | “Lokasi tidak tersedia” | Aktifkan GPS, izinkan lokasi, coba di area terbuka, tekan **Perbarui lokasi**. |
 | Absensi ditolak “di luar radius” | Periksa koordinat & radius di **Pengaturan**, lalu perbarui lokasi. Akurasi GPS buruk dapat membuat jarak meleset. |
-| QR tidak valid | QR berganti tiap menit. Pindai QR terbaru di halaman kiosk; jika perlu, reset kunci QR. |
+| Kamera selfie tidak bisa diakses | Izinkan kamera di browser; pada versi Node gunakan HTTPS. Alternatif: unggah foto lewat tautan “Unggah foto”. |
 | Port 3000 dipakai | Jalankan `PORT=4000 npm start` (PowerShell: `$env:PORT=4000; npm start`). |
 | HP membuka tetapi kamera error | Alamat `http://` di LAN tidak dianggap aman oleh browser. Gunakan HTTPS. |
 | `wrangler deploy` gagal: subdomain | Daftarkan subdomain `*.workers.dev` di dashboard Cloudflare (Workers & Pages → Change subdomain), lalu deploy ulang. |
@@ -281,4 +317,4 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 
 ---
 
-Dibuat dengan Node.js, Express, `node:sqlite`, `qrcode`, `jsQR`, dan Cloudflare Workers (D1 + KV).
+Dibuat dengan Node.js, Express, `node:sqlite`, dan Cloudflare Workers (D1 + KV).

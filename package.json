@@ -2,7 +2,7 @@
   "name": "absensiku",
   "version": "1.0.0",
   "private": true,
-  "description": "Aplikasi absensi karyawan dengan selfie, GPS geofencing, dan QR code dinamis",
+  "description": "Aplikasi absensi karyawan dengan selfie dan GPS geofencing",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -18,16 +18,12 @@
   "keywords": [
     "absensi",
     "selfie",
-    "gps",
-    "qrcode"
+    "gps"
   ],
   "license": "MIT",
   "dependencies": {
     "express": "^4.21.2",
-    "hono": "^5.0.0",
-    "jsqr": "^1.4.0",
-    "qrcode": "^1.5.4",
-    "qrcode-generator": "^2.0.4"
+    "hono": "^5.0.0"
   },
   "devDependencies": {
     "wrangler": "^4.172.1"

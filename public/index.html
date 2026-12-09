@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#4338ca">
-  <title>AbsenKu — Absensi Selfie, GPS &amp; QR</title>
-  <meta name="description" content="Aplikasi absensi karyawan dengan verifikasi QR kantor, selfie, dan GPS.">
+  <title>AbsenKu — Absensi Selfie &amp; GPS</title>
+  <meta name="description" content="Aplikasi absensi karyawan dengan verifikasi selfie dan lokasi GPS.">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -25,15 +25,9 @@
       </div>
 
       <h1>Absensi cepat,<br>akurat, dan aman.</h1>
-      <p class="aside-lead">Satu alur untuk check-in dan check-out: pindai QR kantor, ambil selfie, lalu kirim lokasi GPS Anda.</p>
+      <p class="aside-lead">Satu alur untuk check-in dan check-out: ambil selfie, lalu kirim lokasi GPS Anda. Tanpa barcode.</p>
 
       <ul class="feature-list">
-        <li>
-          <span class="feature-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3M20 20h1M17 20h-1v-1"/></svg>
-          </span>
-          <div><strong>QR dinamis</strong><small>Kode berganti tiap 60 detik, tidak bisa difoto atau dipakai ulang.</small></div>
-        </li>
         <li>
           <span class="feature-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg>
@@ -45,6 +39,12 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
           </span>
           <div><strong>Validasi GPS</strong><small>Absensi hanya bisa dikirim dari dalam radius kantor.</small></div>
+        </li>
+        <li>
+          <span class="feature-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11l-1 8.5 8.5-11.5H12l1-8.5Z"/></svg>
+          </span>
+          <div><strong>Tanpa barcode</strong><small>Tidak perlu memindai kode — cukup selfie dan kirim dari HP.</small></div>
         </li>
       </ul>
 
@@ -152,7 +152,7 @@
     </div>
 
     <button id="absenBtn" class="btn btn-light btn-lg btn-block">Absen Masuk</button>
-    <p class="hero-hint" id="absenHint">Pindai QR kantor, ambil selfie, lalu kirim lokasi Anda.</p>
+    <p class="hero-hint" id="absenHint">Ambil selfie, lalu kirim lokasi Anda.</p>
   </section>
 
   <div class="app-grid">
@@ -233,43 +233,12 @@
     </header>
 
     <div class="steps" aria-hidden="true">
-      <div class="step is-active" data-step="1"><span>1</span>Pindai QR</div>
-      <div class="step" data-step="2"><span>2</span>Selfie</div>
-      <div class="step" data-step="3"><span>3</span>Lokasi</div>
+      <div class="step is-active" data-step="1"><span>1</span>Selfie</div>
+      <div class="step" data-step="2"><span>2</span>Lokasi</div>
     </div>
 
-    <!-- Step 1 -->
+    <!-- Step 1: Selfie -->
     <div class="step-panel" data-panel="1">
-      <h3>Pindai QR kantor</h3>
-      <p class="muted small">Arahkan kamera ke QR yang tampil di layar kantor, atau masukkan kodenya secara manual.</p>
-
-      <div class="camera-box qr-box" id="qrBox">
-        <video id="qrVideo" playsinline muted></video>
-        <canvas id="qrCanvas" hidden></canvas>
-        <div class="scan-frame" aria-hidden="true"><span></span></div>
-        <div class="cam-placeholder" id="qrPlaceholder">Kamera belum aktif</div>
-      </div>
-
-      <div class="camera-actions">
-        <button id="qrStart" class="btn btn-secondary">Nyalakan kamera</button>
-        <button id="qrStop" class="btn btn-ghost hidden">Hentikan</button>
-      </div>
-
-      <div class="divider"><span>atau masukkan kode manual</span></div>
-      <div class="input-row">
-        <input id="qrInput" maxlength="20" placeholder="Contoh: ABS-1-AB23CD" autocomplete="off" autocapitalize="characters">
-        <button id="qrManual" class="btn btn-secondary">Gunakan</button>
-      </div>
-      <p id="qrStatus" class="status-line" role="status" aria-live="polite"></p>
-
-      <div class="modal-actions">
-        <span></span>
-        <button id="next1" class="btn btn-primary" disabled>Lanjut</button>
-      </div>
-    </div>
-
-    <!-- Step 2 -->
-    <div class="step-panel hidden" data-panel="2">
       <h3>Ambil selfie</h3>
       <p class="muted small">Posisikan wajah di tengah bingkai. Foto dipakai sebagai bukti kehadiran.</p>
 
@@ -293,13 +262,13 @@
       <p id="selfieStatus" class="status-line" role="status" aria-live="polite"></p>
 
       <div class="modal-actions">
-        <button id="back2" class="btn btn-ghost">Kembali</button>
-        <button id="next2" class="btn btn-primary" disabled>Lanjut</button>
+        <span></span>
+        <button id="next1" class="btn btn-primary" disabled>Lanjut</button>
       </div>
     </div>
 
-    <!-- Step 3 -->
-    <div class="step-panel hidden" data-panel="3">
+    <!-- Step 2: Lokasi -->
+    <div class="step-panel hidden" data-panel="2">
       <h3>Lokasi &amp; kirim</h3>
       <p class="muted small">Pastikan Anda berada di dalam area kantor. Absensi ditolak jika di luar radius.</p>
 
@@ -318,12 +287,6 @@
       </div>
 
       <div class="review-row">
-        <div class="review-item">
-          <span class="review-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3M20 20h1M17 20h-1v-1"/></svg>
-          </span>
-          <div><span class="muted small">QR kantor</span><strong id="reviewQr">—</strong></div>
-        </div>
         <div class="review-item">
           <span class="review-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg>
@@ -345,7 +308,6 @@
   </div>
 </div>
 
-<script src="/vendor/jsqr.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

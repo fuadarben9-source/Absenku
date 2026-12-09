@@ -7,8 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 
-const { db, getSetting, setSetting, hashPin, verifyPin, getOffice } = require('./src/db');
-const { createQr, verifyQr, toDataUrl } = require('./src/qr');
+const { db, hashPin, verifyPin, getOffice } = require('./src/db');
 const {
   UPLOAD_DIR,
   httpError,
@@ -136,6 +135,18 @@ function publicAdmin(row) {
     active: row.active,
     created_at: row.created_at,
   };
+}
+
+/** Kata sandi bawaan untuk akun yang dikenal, atau null. */
+function defaultPasswordFor(admin) {
+  if (admin.username === 'superadmin') return process.env.SUPERADMIN_PASSWORD || 'superadmin123';
+  if (admin.username === 'admin') return process.env.ADMIN_PASSWORD || 'admin123';
+  return null;
+}
+
+function usesDefaultPassword(admin) {
+  const fallback = defaultPasswordFor(admin);
+  return Boolean(fallback) && verifyPin(fallback, admin.password);
 }
 
 function publicOffice(row) {
@@ -299,6 +310,80 @@ function attendanceRowsBetween(from, to) {
     .all(from, to);
 }
 
+/* --------------------------- Google Sheets --------------------------- */
+
+function sheetsConfig() {
+  return {
+    url: String(process.env.SHEETS_WEBHOOK_URL || '').trim(),
+    token: String(process.env.SHEETS_WEBHOOK_TOKEN || ''),
+  };
+}
+
+function buildSheetsPayload(from, to, origin) {
+  const office = getOffice();
+  const rows = attendanceRowsBetween(from, to);
+  const groups = buildDailyGroups(rows, office.timezone);
+  return {
+    source: 'AbsenKu',
+    office: office.name,
+    from,
+    to,
+    generatedAt: new Date().toISOString(),
+    rows: groups.map((group) => [
+      group.day,
+      dayLabel(group.day),
+      group.employee.nip,
+      group.employee.name,
+      group.in?.time || '',
+      group.out?.time || '',
+      group.in?.distance_m ?? '',
+      group.out?.distance_m ?? '',
+      group.in?.accuracy ?? '',
+      group.out?.accuracy ?? '',
+      group.in?.photo ? origin + group.in.photo : '',
+      group.out?.photo ? origin + group.out.photo : '',
+    ]),
+  };
+}
+
+async function postToSheets(url, token, payload) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...payload, token }),
+    redirect: 'follow',
+    signal: AbortSignal.timeout(15000),
+  });
+  const text = await response.text();
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    /* respons bukan JSON */
+  }
+  if (!response.ok) {
+    throw httpError(502, `Google Sheets menolak permintaan (HTTP ${response.status}).`);
+  }
+  if (data && data.ok === false) {
+    throw httpError(502, `Google Sheets: ${data.error || 'permintaan ditolak.'}`);
+  }
+  return data || { ok: true };
+}
+
+async function syncRangeToSheets(from, to, origin) {
+  try {
+    const { url, token } = sheetsConfig();
+    if (!url) return null;
+    const payload = buildSheetsPayload(from, to, origin);
+    if (!payload.rows.length) return { ok: true, rows: 0 };
+    const result = await postToSheets(url, token, payload);
+    return { ok: true, rows: payload.rows.length, result };
+  } catch (error) {
+    console.error('Sinkronisasi Google Sheets gagal:', error.message);
+    return { ok: false, error: error.message };
+  }
+}
+
 function parseCoordinate(value, label, min, max) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < min || num > max) {
@@ -419,32 +504,11 @@ app.get('/api/status', requireEmployee, (req, res, next) => {
   }
 });
 
-app.post('/api/validate-qr', requireEmployee, (req, res, next) => {
-  try {
-    const office = getOffice();
-    const secret = getSetting('qr_secret');
-    const input = String(req.body?.qr || '');
-    if (!input.trim()) throw httpError(400, 'Kode QR wajib diisi.');
-    if (!verifyQr(secret, office.id, input)) {
-      throw httpError(422, 'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.');
-    }
-    res.json({ ok: true, office: publicOffice(office) });
-  } catch (err) {
-    next(err);
-  }
-});
-
 app.post('/api/attendance', requireEmployee, (req, res, next) => {
   let photoPath = null;
   try {
     const office = getOffice();
     const tz = office.timezone;
-    const secret = getSetting('qr_secret');
-
-    const qr = String(req.body?.qr || '');
-    if (!verifyQr(secret, office.id, qr)) {
-      throw httpError(422, 'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.');
-    }
 
     const lat = parseCoordinate(req.body?.lat, 'Latitude', -90, 90);
     const lng = parseCoordinate(req.body?.lng, 'Longitude', -180, 180);
@@ -491,6 +555,9 @@ app.post('/api/attendance', requireEmployee, (req, res, next) => {
     const updatedRows = todayRows(req.employee.id, day);
     const checkIn = mapRecord(updatedRows.find((item) => item.type === 'in'), tz);
     const checkOut = mapRecord(updatedRows.find((item) => item.type === 'out'), tz);
+
+    const origin = `${req.protocol}://${req.get('host')}`;
+    syncRangeToSheets(day, day, origin);
 
     res.status(201).json({
       ok: true,
@@ -540,31 +607,49 @@ app.post('/api/admin/login', (req, res, next) => {
       path: '/',
       maxAge: ADMIN_SESSION_TTL_MS,
     });
-    res.json({ ok: true, role: 'admin', admin: publicAdmin(admin) });
+    res.json({
+      ok: true,
+      role: 'admin',
+      admin: publicAdmin(admin),
+      must_change_password: password === defaultPasswordFor(admin),
+    });
   } catch (err) {
     next(err);
   }
 });
 
 app.get('/api/admin/me', requireAdmin, (req, res) => {
-  res.json({ role: 'admin', admin: publicAdmin(req.admin) });
+  res.json({
+    role: 'admin',
+    admin: publicAdmin(req.admin),
+    must_change_password: usesDefaultPassword(req.admin),
+  });
 });
 
-app.get('/api/admin/qr', requireAdmin, async (req, res, next) => {
+app.post('/api/admin/change-password', requireAdmin, async (req, res, next) => {
   try {
-    const office = getOffice();
-    const secret = getSetting('qr_secret');
-    const qr = createQr(secret, office.id);
-    const dataUrl = await toDataUrl(qr.payload);
-    res.json({
-      office: publicOffice(office),
-      code: qr.code,
-      payload: qr.payload,
-      secondsLeft: qr.secondsLeft,
-      qr: dataUrl,
+    const admin = req.admin;
+    const current = String(req.body?.current_password || '');
+    const next_ = String(req.body?.new_password || '');
+
+    if (!verifyPin(current, admin.password)) {
+      throw httpError(401, 'Kata sandi saat ini salah.');
+    }
+    if (next_.length < 8) {
+      throw httpError(400, 'Kata sandi baru minimal 8 karakter.');
+    }
+    if (next_ === current) {
+      throw httpError(400, 'Kata sandi baru harus berbeda dari kata sandi saat ini.');
+    }
+
+    db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(hashPin(next_), admin.id);
+    return res.json({
+      ok: true,
+      message: 'Kata sandi berhasil diganti.',
+      must_change_password: false,
     });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 
@@ -634,6 +719,42 @@ app.get('/api/admin/export', requireAdmin, (req, res, next) => {
     res.send(`\uFEFF${lines.join('\r\n')}`);
   } catch (err) {
     next(err);
+  }
+});
+
+app.get('/api/admin/sheets/status', requireAdmin, (req, res) => {
+  const { url } = sheetsConfig();
+  res.json({ configured: Boolean(url) });
+});
+
+app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
+  try {
+    const { url, token } = sheetsConfig();
+    if (!url) {
+      throw httpError(
+        400,
+        'Sinkronisasi Google Sheets belum diatur. Set SHEETS_WEBHOOK_URL terlebih dahulu.'
+      );
+    }
+    const { from, to } = readDateRange(req.query);
+    const origin = `${req.protocol}://${req.get('host')}`;
+    const payload = buildSheetsPayload(from, to, origin);
+    if (!payload.rows.length) {
+      return res.json({
+        ok: true,
+        synced: 0,
+        message: 'Tidak ada absensi pada rentang tanggal tersebut.',
+      });
+    }
+    const result = await postToSheets(url, token, payload);
+    return res.json({
+      ok: true,
+      synced: payload.rows.length,
+      message: `${payload.rows.length} baris disinkronkan ke Google Sheets.`,
+      result,
+    });
+  } catch (err) {
+    return next(err);
   }
 });
 
@@ -863,11 +984,6 @@ app.put('/api/admin/office', requireAdmin, (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
-
-app.post('/api/admin/reset-qr', requireAdmin, (req, res) => {
-  setSetting('qr_secret', crypto.randomBytes(32).toString('hex'));
-  res.json({ ok: true, message: 'Kunci QR baru dibuat. QR lama langsung tidak berlaku.' });
 });
 
 /* ------------------------------------------------------------------ */

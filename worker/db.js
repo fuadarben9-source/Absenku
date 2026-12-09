@@ -1,6 +1,6 @@
 'use strict';
 
-import { hashPassword, randomHex } from './lib.js';
+import { hashPassword } from './lib.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS offices (
@@ -151,15 +151,6 @@ async function ensureAdmin(env, username, name, password, role) {
 }
 
 async function seed(env) {
-  const secret = await getSetting(env, 'qr_secret');
-  if (!secret) {
-    await run(
-      env,
-      "INSERT OR IGNORE INTO settings (key, value) VALUES ('qr_secret', ?)",
-      randomHex(32)
-    );
-  }
-
   const office = await first(env, 'SELECT id FROM offices LIMIT 1');
   if (!office) {
     await run(
