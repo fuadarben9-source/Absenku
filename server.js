@@ -1,0 +1,961 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+
+const { db, getSetting, setSetting, hashPin, verifyPin, getOffice } = require('./src/db');
+const { createQr, verifyQr, toDataUrl } = require('./src/qr');
+const {
+  UPLOAD_DIR,
+  httpError,
+  haversine,
+  dayKey,
+  isValidDay,
+  isValidTimezone,
+  timeHM,
+  minutesOfDay,
+  dayLabel,
+  shortDayLabel,
+  saveSelfie,
+  removeUpload,
+  escapeCsv,
+} = require('./src/util');
+
+const PORT = Number(process.env.PORT) || 3000;
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '6mb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+  );
+  next();
+});
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, app: 'AbsenKu', time: new Date().toISOString() });
+});
+
+/* ------------------------------------------------------------------ */
+/* Sesi & autentikasi                                                  */
+/* ------------------------------------------------------------------ */
+
+const sessions = new Map();
+
+function createSession(data, ttlMs = SESSION_TTL_MS) {
+  const sid = crypto.randomBytes(24).toString('hex');
+  sessions.set(sid, { ...data, expiresAt: Date.now() + ttlMs });
+  return sid;
+}
+
+function parseCookies(header) {
+  const cookies = {};
+  if (!header) return cookies;
+  header.split(';').forEach((part) => {
+    const index = part.indexOf('=');
+    if (index < 0) return;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    if (key) cookies[key] = decodeURIComponent(value);
+  });
+  return cookies;
+}
+
+function getSession(req) {
+  const sid = req.headers.cookie ? parseCookies(req.headers.cookie).absensiku_sid : null;
+  if (!sid) return null;
+  const session = sessions.get(sid);
+  if (!session) return null;
+  if (session.expiresAt <= Date.now()) {
+    sessions.delete(sid);
+    return null;
+  }
+  return { sid, ...session };
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [sid, session] of sessions) {
+    if (session.expiresAt <= now) sessions.delete(sid);
+  }
+}, 10 * 60 * 1000).unref();
+
+function endSession(req, res) {
+  const session = getSession(req);
+  if (session) sessions.delete(session.sid);
+  res.clearCookie('absensiku_sid', { path: '/' });
+}
+
+const loginAttempts = new Map();
+
+function throttleLogin(req) {
+  const ip = req.ip || 'unknown';
+  const now = Date.now();
+  let entry = loginAttempts.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    entry = { count: 0, resetAt: now + 10 * 60 * 1000 };
+    loginAttempts.set(ip, entry);
+  }
+  if (entry.count >= 10) {
+    throw httpError(429, 'Terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit.');
+  }
+}
+
+function noteLoginFailure(req) {
+  const ip = req.ip || 'unknown';
+  const entry = loginAttempts.get(ip);
+  if (entry) entry.count += 1;
+}
+
+function clearLoginFailures(req) {
+  loginAttempts.delete(req.ip || 'unknown');
+}
+
+function publicEmployee(row) {
+  return { id: row.id, nip: row.nip, name: row.name, role: row.role };
+}
+
+function publicAdmin(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.name,
+    role: row.role,
+    active: row.active,
+    created_at: row.created_at,
+  };
+}
+
+function publicOffice(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    lat: row.lat,
+    lng: row.lng,
+    radius_m: row.radius_m,
+    timezone: row.timezone,
+    work_start: row.work_start,
+    work_end: row.work_end,
+  };
+}
+
+function requireEmployee(req, res, next) {
+  const session = getSession(req);
+  if (!session || session.role !== 'employee') {
+    return res.status(401).json({ error: 'Sesi berakhir. Silakan masuk kembali.' });
+  }
+  const employee = db
+    .prepare('SELECT id, nip, name, role, active FROM employees WHERE id = ?')
+    .get(session.employeeId);
+  if (!employee || !employee.active) {
+    sessions.delete(session.sid);
+    return res.status(401).json({ error: 'Akun tidak aktif. Hubungi admin.' });
+  }
+  req.session = session;
+  req.employee = employee;
+  return next();
+}
+
+function requireAdmin(req, res, next) {
+  const session = getSession(req);
+  if (!session || session.role !== 'admin' || !session.adminId) {
+    return res.status(401).json({ error: 'Silakan masuk sebagai admin.' });
+  }
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(session.adminId);
+  if (!admin || !admin.active) {
+    sessions.delete(session.sid);
+    return res.status(401).json({ error: 'Akun admin tidak aktif. Hubungi superadmin.' });
+  }
+  req.session = session;
+  req.admin = admin;
+  return next();
+}
+
+function requireSuperadmin(req, res, next) {
+  if (!req.admin || req.admin.role !== 'superadmin') {
+    return res.status(403).json({ error: 'Hanya superadmin yang boleh melakukan tindakan ini.' });
+  }
+  return next();
+}
+
+/* ------------------------------------------------------------------ */
+/* Helper data                                                         */
+/* ------------------------------------------------------------------ */
+
+function mapRecord(row, tz) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    type: row.type,
+    day: row.day,
+    ts: row.ts,
+    time: timeHM(row.ts, tz),
+    lat: row.lat,
+    lng: row.lng,
+    accuracy: row.accuracy,
+    distance_m: row.distance_m,
+    photo: row.photo,
+  };
+}
+
+function isLate(checkIn, workStart) {
+  return Boolean(checkIn) && minutesOfDay(checkIn.time) > minutesOfDay(workStart);
+}
+
+function todayRows(employeeId, day) {
+  return db
+    .prepare('SELECT * FROM attendance WHERE employee_id = ? AND day = ? ORDER BY ts ASC')
+    .all(employeeId, day);
+}
+
+function summaryForMonth(employeeId, monthPrefix, workStart) {
+  const rows = db
+    .prepare(
+      `SELECT * FROM attendance
+       WHERE employee_id = ? AND day LIKE ? AND type = 'in'
+       ORDER BY day ASC`
+    )
+    .all(employeeId, `${monthPrefix}-%`);
+  const tz = getOffice().timezone;
+  const late = rows.filter((row) => minutesOfDay(timeHM(row.ts, tz)) > minutesOfDay(workStart));
+  return { present: rows.length, late: late.length };
+}
+
+function buildDailyGroups(rows, tz) {
+  const map = new Map();
+  for (const row of rows) {
+    const key = `${row.employee_id}|${row.day}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        day: row.day,
+        employee: { id: row.employee_id, nip: row.nip, name: row.name },
+        in: null,
+        out: null,
+      });
+    }
+    const group = map.get(key);
+    group[row.type] = mapRecord(row, tz);
+  }
+  const groups = [...map.values()];
+  groups.sort((a, b) => (a.day === b.day ? a.employee.name.localeCompare(b.employee.name) : b.day.localeCompare(a.day)));
+  return groups;
+}
+
+function statsForDay(day, tz, workStart) {
+  const total = db.prepare('SELECT COUNT(*) AS total FROM employees WHERE active = 1').get().total;
+  const checkIns = db
+    .prepare(
+      `SELECT a.employee_id, a.ts
+       FROM attendance a
+       JOIN employees e ON e.id = a.employee_id
+       WHERE a.day = ? AND a.type = 'in' AND e.active = 1`
+    )
+    .all(day);
+  const present = new Set(checkIns.map((row) => row.employee_id)).size;
+  const late = checkIns.filter((row) => minutesOfDay(timeHM(row.ts, tz)) > minutesOfDay(workStart)).length;
+  return {
+    total_employees: total,
+    present,
+    late,
+    absent: Math.max(0, total - present),
+  };
+}
+
+function readDateRange(query) {
+  const office = getOffice();
+  const today = dayKey(new Date(), office.timezone);
+  const from = query.from ? String(query.from) : today;
+  const to = query.to ? String(query.to) : from;
+  if (!isValidDay(from) || !isValidDay(to)) {
+    throw httpError(400, 'Format tanggal tidak valid. Gunakan YYYY-MM-DD.');
+  }
+  if (from > to) throw httpError(400, 'Tanggal awal tidak boleh melewati tanggal akhir.');
+  const diff = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000;
+  if (diff > 92) throw httpError(400, 'Rentang tanggal maksimal 92 hari.');
+  return { from, to, office };
+}
+
+function attendanceRowsBetween(from, to) {
+  return db
+    .prepare(
+      `SELECT a.*, e.nip, e.name
+       FROM attendance a
+       JOIN employees e ON e.id = a.employee_id
+       WHERE a.day BETWEEN ? AND ?
+       ORDER BY a.day DESC, a.ts ASC`
+    )
+    .all(from, to);
+}
+
+function parseCoordinate(value, label, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    throw httpError(400, `${label} tidak valid.`);
+  }
+  return num;
+}
+
+function parseTimeSetting(value, label) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    throw httpError(400, `${label} harus berformat HH:MM.`);
+  }
+  return value;
+}
+
+/* ------------------------------------------------------------------ */
+/* Autentikasi karyawan                                                */
+/* ------------------------------------------------------------------ */
+
+app.post('/api/login', (req, res, next) => {
+  try {
+    throttleLogin(req);
+    const nip = String(req.body?.nip || '').trim();
+    const pin = String(req.body?.pin || '').trim();
+    if (!nip || !pin) throw httpError(400, 'NIP dan PIN wajib diisi.');
+
+    const employee = db.prepare('SELECT * FROM employees WHERE nip = ?').get(nip);
+    if (!employee || !employee.active || !verifyPin(pin, employee.pin)) {
+      noteLoginFailure(req);
+      throw httpError(401, 'NIP atau PIN salah.');
+    }
+    clearLoginFailures(req);
+
+    endSession(req, res);
+    const sid = createSession({ role: 'employee', employeeId: employee.id });
+    res.cookie('absensiku_sid', sid, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_TTL_MS,
+    });
+    res.json({ employee: publicEmployee(employee) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/logout', (req, res) => {
+  endSession(req, res);
+  res.json({ ok: true });
+});
+
+app.get('/api/me', requireEmployee, (req, res) => {
+  res.json({ employee: publicEmployee(req.employee) });
+});
+
+/* ------------------------------------------------------------------ */
+/* Data absensi karyawan                                               */
+/* ------------------------------------------------------------------ */
+
+app.get('/api/status', requireEmployee, (req, res, next) => {
+  try {
+    const office = getOffice();
+    const tz = office.timezone;
+    const day = dayKey(new Date(), tz);
+    const rows = todayRows(req.employee.id, day);
+    const checkIn = mapRecord(rows.find((row) => row.type === 'in'), tz);
+    const checkOut = mapRecord(rows.find((row) => row.type === 'out'), tz);
+    const late = isLate(checkIn, office.work_start);
+
+    const lastDays = [];
+    for (let i = 0; i < 7; i += 1) {
+      lastDays.push(dayKey(new Date(Date.now() - i * 86400000), tz));
+    }
+    const historyRows = db
+      .prepare(
+        `SELECT * FROM attendance
+         WHERE employee_id = ? AND day >= ?
+         ORDER BY day DESC, ts ASC`
+      )
+      .all(req.employee.id, lastDays[lastDays.length - 1]);
+    const grouped = new Map();
+    for (const row of historyRows) {
+      if (!grouped.has(row.day)) grouped.set(row.day, {});
+      grouped.get(row.day)[row.type] = mapRecord(row, tz);
+    }
+    const history = lastDays.map((historyDay) => {
+      const pair = grouped.get(historyDay) || {};
+      return {
+        day: historyDay,
+        label: shortDayLabel(historyDay),
+        checkIn: pair.in || null,
+        checkOut: pair.out || null,
+      };
+    });
+
+    const monthPrefix = day.slice(0, 7);
+    res.json({
+      employee: publicEmployee(req.employee),
+      office: publicOffice(office),
+      today: {
+        day,
+        label: dayLabel(day),
+        checkIn,
+        checkOut,
+        complete: Boolean(checkIn && checkOut),
+        late,
+      },
+      history,
+      summary: {
+        month: monthPrefix,
+        ...summaryForMonth(req.employee.id, monthPrefix, office.work_start),
+      },
+      serverTime: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/validate-qr', requireEmployee, (req, res, next) => {
+  try {
+    const office = getOffice();
+    const secret = getSetting('qr_secret');
+    const input = String(req.body?.qr || '');
+    if (!input.trim()) throw httpError(400, 'Kode QR wajib diisi.');
+    if (!verifyQr(secret, office.id, input)) {
+      throw httpError(422, 'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.');
+    }
+    res.json({ ok: true, office: publicOffice(office) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/attendance', requireEmployee, (req, res, next) => {
+  let photoPath = null;
+  try {
+    const office = getOffice();
+    const tz = office.timezone;
+    const secret = getSetting('qr_secret');
+
+    const qr = String(req.body?.qr || '');
+    if (!verifyQr(secret, office.id, qr)) {
+      throw httpError(422, 'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.');
+    }
+
+    const lat = parseCoordinate(req.body?.lat, 'Latitude', -90, 90);
+    const lng = parseCoordinate(req.body?.lng, 'Longitude', -180, 180);
+    const accuracy = Math.max(0, Math.min(100000, Number(req.body?.accuracy) || 0));
+
+    const day = dayKey(new Date(), tz);
+    const rows = todayRows(req.employee.id, day);
+    const hasIn = rows.some((row) => row.type === 'in');
+    const hasOut = rows.some((row) => row.type === 'out');
+    if (hasIn && hasOut) {
+      throw httpError(409, 'Absensi hari ini sudah lengkap (masuk dan keluar).');
+    }
+    const type = hasIn ? 'out' : 'in';
+
+    const distance = Math.round(haversine(lat, lng, office.lat, office.lng) * 10) / 10;
+    const tolerance = Math.min(accuracy, 30);
+    if (distance > office.radius_m + tolerance) {
+      throw httpError(422, `Anda berada ${Math.round(distance)} m dari kantor. Radius absensi ${office.radius_m} m.`, {
+        code: 'OUT_OF_RANGE',
+        distance_m: distance,
+        radius_m: office.radius_m,
+      });
+    }
+
+    photoPath = saveSelfie(req.body?.photo, req.employee.id);
+    const ts = new Date().toISOString();
+    let result;
+    try {
+      result = db
+        .prepare(
+          `INSERT INTO attendance
+             (employee_id, office_id, type, ts, day, lat, lng, accuracy, distance_m, photo)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(req.employee.id, office.id, type, ts, day, lat, lng, accuracy, distance, photoPath);
+    } catch (insertErr) {
+      if (String(insertErr.message).includes('UNIQUE')) {
+        throw httpError(409, 'Absensi untuk tahap ini sudah tercatat. Muat ulang halaman.');
+      }
+      throw insertErr;
+    }
+
+    const row = db.prepare('SELECT * FROM attendance WHERE id = ?').get(result.lastInsertRowid);
+    const updatedRows = todayRows(req.employee.id, day);
+    const checkIn = mapRecord(updatedRows.find((item) => item.type === 'in'), tz);
+    const checkOut = mapRecord(updatedRows.find((item) => item.type === 'out'), tz);
+
+    res.status(201).json({
+      ok: true,
+      type,
+      message: type === 'in' ? 'Absen masuk berhasil dicatat.' : 'Absen keluar berhasil dicatat.',
+      record: mapRecord(row, tz),
+      today: {
+        day,
+        checkIn,
+        checkOut,
+        complete: Boolean(checkIn && checkOut),
+        late: isLate(checkIn, office.work_start),
+      },
+    });
+  } catch (err) {
+    if (photoPath) removeUpload(photoPath);
+    next(err);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Admin                                                               */
+/* ------------------------------------------------------------------ */
+
+app.post('/api/admin/login', (req, res, next) => {
+  try {
+    throttleLogin(req);
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    if (!username || !password) throw httpError(400, 'Nama pengguna dan kata sandi wajib diisi.');
+
+    const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
+    if (!admin || !admin.active || !verifyPin(password, admin.password)) {
+      noteLoginFailure(req);
+      throw httpError(401, 'Nama pengguna atau kata sandi salah.');
+    }
+    clearLoginFailures(req);
+
+    endSession(req, res);
+    const sid = createSession(
+      { role: 'admin', adminId: admin.id, username: admin.username, adminRole: admin.role },
+      ADMIN_SESSION_TTL_MS
+    );
+    res.cookie('absensiku_sid', sid, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: ADMIN_SESSION_TTL_MS,
+    });
+    res.json({ ok: true, role: 'admin', admin: publicAdmin(admin) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/me', requireAdmin, (req, res) => {
+  res.json({ role: 'admin', admin: publicAdmin(req.admin) });
+});
+
+app.get('/api/admin/qr', requireAdmin, async (req, res, next) => {
+  try {
+    const office = getOffice();
+    const secret = getSetting('qr_secret');
+    const qr = createQr(secret, office.id);
+    const dataUrl = await toDataUrl(qr.payload);
+    res.json({
+      office: publicOffice(office),
+      code: qr.code,
+      payload: qr.payload,
+      secondsLeft: qr.secondsLeft,
+      qr: dataUrl,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/attendance', requireAdmin, (req, res, next) => {
+  try {
+    const { from, to, office } = readDateRange(req.query);
+    const rows = attendanceRowsBetween(from, to);
+    const groups = buildDailyGroups(rows, office.timezone);
+    res.json({
+      from,
+      to,
+      office: publicOffice(office),
+      stats: statsForDay(to, office.timezone, office.work_start),
+      rows: groups,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/export', requireAdmin, (req, res, next) => {
+  try {
+    const { from, to, office } = readDateRange(req.query);
+    const rows = attendanceRowsBetween(from, to);
+    const groups = buildDailyGroups(rows, office.timezone);
+    const origin = `${req.protocol}://${req.get('host')}`;
+
+    const header = [
+      'Tanggal',
+      'Hari',
+      'NIP',
+      'Nama',
+      'Jam Masuk',
+      'Jam Keluar',
+      'Jarak Masuk (m)',
+      'Jarak Keluar (m)',
+      'Akurasi Masuk (m)',
+      'Akurasi Keluar (m)',
+      'Foto Masuk',
+      'Foto Keluar',
+    ];
+    const lines = [header.join(',')];
+    for (const group of groups) {
+      lines.push(
+        [
+          group.day,
+          dayLabel(group.day),
+          group.employee.nip,
+          group.employee.name,
+          group.in?.time || '',
+          group.out?.time || '',
+          group.in?.distance_m ?? '',
+          group.out?.distance_m ?? '',
+          group.in?.accuracy ?? '',
+          group.out?.accuracy ?? '',
+          group.in?.photo ? origin + group.in.photo : '',
+          group.out?.photo ? origin + group.out.photo : '',
+        ]
+          .map(escapeCsv)
+          .join(',')
+      );
+    }
+
+    const filename = `absensi-${from}-${to}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(`\uFEFF${lines.join('\r\n')}`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/employees', requireAdmin, (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT e.id, e.nip, e.name, e.active, e.created_at,
+              (SELECT COUNT(*) FROM attendance a WHERE a.employee_id = e.id) AS attendance_count
+       FROM employees e
+       ORDER BY e.active DESC, e.name ASC`
+    )
+    .all();
+  res.json({ employees: rows });
+});
+
+app.post('/api/admin/employees', requireAdmin, (req, res, next) => {
+  try {
+    const nip = String(req.body?.nip || '').trim();
+    const name = String(req.body?.name || '').trim();
+    const pin = String(req.body?.pin || '').trim();
+    if (!/^[A-Za-z0-9._-]{3,24}$/.test(nip)) {
+      throw httpError(400, 'NIP harus 3-24 karakter (huruf, angka, titik, garis bawah, strip).');
+    }
+    if (name.length < 2 || name.length > 80) {
+      throw httpError(400, 'Nama harus 2-80 karakter.');
+    }
+    if (!/^.{4,32}$/.test(pin)) {
+      throw httpError(400, 'PIN harus 4-32 karakter.');
+    }
+    const exists = db.prepare('SELECT id FROM employees WHERE nip = ?').get(nip);
+    if (exists) throw httpError(409, 'NIP sudah digunakan.');
+
+    const result = db
+      .prepare('INSERT INTO employees (nip, name, pin, role) VALUES (?, ?, ?, ?)')
+      .run(nip, name, hashPin(pin), 'employee');
+    const employee = db.prepare('SELECT id, nip, name, active FROM employees WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ employee });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const employee = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
+    if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+
+    const name = req.body?.name !== undefined ? String(req.body.name).trim() : employee.name;
+    if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+
+    const active =
+      req.body?.active === undefined ? employee.active : req.body.active === true || req.body.active === 1 ? 1 : 0;
+
+    let pinHash = employee.pin;
+    if (req.body?.pin !== undefined && String(req.body.pin).trim() !== '') {
+      const pin = String(req.body.pin).trim();
+      if (!/^.{4,32}$/.test(pin)) throw httpError(400, 'PIN harus 4-32 karakter.');
+      pinHash = hashPin(pin);
+    }
+
+    db.prepare('UPDATE employees SET name = ?, active = ?, pin = ? WHERE id = ?').run(name, active, pinHash, id);
+    const updated = db.prepare('SELECT id, nip, name, active, created_at FROM employees WHERE id = ?').get(id);
+    res.json({ employee: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const employee = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
+    if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+
+    const total = db.prepare('SELECT COUNT(*) AS total FROM attendance WHERE employee_id = ?').get(id).total;
+    if (total > 0) {
+      db.prepare('UPDATE employees SET active = 0 WHERE id = ?').run(id);
+      return res.json({
+        ok: true,
+        deactivated: true,
+        message: 'Karyawan dinonaktifkan karena memiliki riwayat absensi (data tetap tersimpan).',
+      });
+    }
+    db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    return res.json({ ok: true, deleted: true, message: 'Karyawan dihapus.' });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/* Kelola akun admin (khusus superadmin) */
+
+function activeSuperadminCount(excludeId = 0) {
+  return db
+    .prepare("SELECT COUNT(*) AS total FROM admins WHERE role = 'superadmin' AND active = 1 AND id != ?")
+    .get(excludeId).total;
+}
+
+app.get('/api/admin/users', requireAdmin, requireSuperadmin, (req, res) => {
+  const rows = db.prepare('SELECT * FROM admins ORDER BY role DESC, username ASC').all();
+  res.json({ users: rows.map(publicAdmin), currentId: req.admin.id });
+});
+
+app.post('/api/admin/users', requireAdmin, requireSuperadmin, (req, res, next) => {
+  try {
+    const username = String(req.body?.username || '').trim().toLowerCase();
+    const name = String(req.body?.name || '').trim();
+    const password = String(req.body?.password || '');
+    const role = String(req.body?.role || 'admin').toLowerCase();
+
+    if (!/^[a-z0-9._-]{3,24}$/.test(username)) {
+      throw httpError(400, 'Nama pengguna harus 3-24 karakter (huruf kecil, angka, titik, garis bawah, strip).');
+    }
+    if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+    if (password.length < 8 || password.length > 72) {
+      throw httpError(400, 'Kata sandi harus 8-72 karakter.');
+    }
+    if (!['admin', 'superadmin'].includes(role)) throw httpError(400, 'Peran tidak valid.');
+    if (db.prepare('SELECT id FROM admins WHERE username = ?').get(username)) {
+      throw httpError(409, 'Nama pengguna sudah digunakan.');
+    }
+
+    const result = db
+      .prepare('INSERT INTO admins (username, name, password, role) VALUES (?, ?, ?, ?)')
+      .run(username, name, hashPin(password), role);
+    const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ user: publicAdmin(admin) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const target = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
+    if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
+
+    const name = req.body?.name !== undefined ? String(req.body.name).trim() : target.name;
+    if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+
+    const role = req.body?.role !== undefined ? String(req.body.role).toLowerCase() : target.role;
+    if (!['admin', 'superadmin'].includes(role)) throw httpError(400, 'Peran tidak valid.');
+
+    const active =
+      req.body?.active === undefined ? target.active : req.body.active === true || req.body.active === 1 ? 1 : 0;
+
+    if (target.id === req.admin.id && role !== 'superadmin') {
+      throw httpError(400, 'Anda tidak dapat menurunkan peran akun sendiri.');
+    }
+    if (target.id === req.admin.id && !active) {
+      throw httpError(400, 'Anda tidak dapat menonaktifkan akun sendiri.');
+    }
+    if (target.role === 'superadmin' && (role !== 'superadmin' || !active) && activeSuperadminCount(target.id) === 0) {
+      throw httpError(400, 'Minimal harus ada satu akun superadmin yang aktif.');
+    }
+
+    let passwordHash = target.password;
+    if (req.body?.password !== undefined && String(req.body.password) !== '') {
+      const password = String(req.body.password);
+      if (password.length < 8 || password.length > 72) {
+        throw httpError(400, 'Kata sandi harus 8-72 karakter.');
+      }
+      passwordHash = hashPin(password);
+    }
+
+    db.prepare('UPDATE admins SET name = ?, password = ?, role = ?, active = ? WHERE id = ?').run(
+      name,
+      passwordHash,
+      role,
+      active,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
+    res.json({ user: publicAdmin(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const target = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
+    if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
+    if (target.id === req.admin.id) throw httpError(400, 'Anda tidak dapat menghapus akun sendiri.');
+    if (target.role === 'superadmin' && activeSuperadminCount(target.id) === 0) {
+      throw httpError(400, 'Minimal harus ada satu akun superadmin yang aktif.');
+    }
+    db.prepare('DELETE FROM admins WHERE id = ?').run(id);
+    res.json({ ok: true, message: 'Akun admin dihapus.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/office', requireAdmin, (req, res) => {
+  const office = getOffice();
+  res.json({ office: publicOffice(office), employees: db.prepare('SELECT COUNT(*) AS total FROM employees WHERE active = 1').get().total });
+});
+
+app.put('/api/admin/office', requireAdmin, (req, res, next) => {
+  try {
+    const office = getOffice();
+    const name = req.body?.name !== undefined ? String(req.body.name).trim() : office.name;
+    if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama kantor harus 2-80 karakter.');
+
+    const lat = parseCoordinate(req.body?.lat ?? office.lat, 'Latitude', -90, 90);
+    const lng = parseCoordinate(req.body?.lng ?? office.lng, 'Longitude', -180, 180);
+    const radius = Math.round(Number(req.body?.radius_m ?? office.radius_m));
+    if (!Number.isFinite(radius) || radius < 20 || radius > 5000) {
+      throw httpError(400, 'Radius harus antara 20 sampai 5000 meter.');
+    }
+    const timezone = req.body?.timezone !== undefined ? String(req.body.timezone) : office.timezone;
+    if (!isValidTimezone(timezone)) throw httpError(400, 'Zona waktu tidak valid.');
+    const workStart = parseTimeSetting(req.body?.work_start ?? office.work_start, 'Jam masuk');
+    const workEnd = parseTimeSetting(req.body?.work_end ?? office.work_end, 'Jam pulang');
+
+    db.prepare(
+      `UPDATE offices
+       SET name = ?, lat = ?, lng = ?, radius_m = ?, timezone = ?, work_start = ?, work_end = ?
+       WHERE id = ?`
+    ).run(name, lat, lng, radius, timezone, workStart, workEnd, office.id);
+
+    res.json({ office: publicOffice(getOffice()) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/reset-qr', requireAdmin, (req, res) => {
+  setSetting('qr_secret', crypto.randomBytes(32).toString('hex'));
+  res.json({ ok: true, message: 'Kunci QR baru dibuat. QR lama langsung tidak berlaku.' });
+});
+
+/* ------------------------------------------------------------------ */
+/* Berkas statis                                                       */
+/* ------------------------------------------------------------------ */
+
+app.use('/uploads', (req, res, next) => {
+  const session = getSession(req);
+  if (!session) return res.status(401).end();
+  if (session.role === 'employee') {
+    const filename = path.basename(req.path);
+    if (!filename.startsWith(`selfie-${session.employeeId}-`)) {
+      return res.status(403).end();
+    }
+  }
+  return next();
+}, express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: false }));
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+app.use(express.static(PUBLIC_DIR));
+app.get('/admin', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'admin.html')));
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
+});
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  let status = Number(err.status) || 500;
+  let message = err.message || 'Terjadi kesalahan pada server.';
+  if (status >= 500) {
+    console.error(err);
+    message = 'Terjadi kesalahan pada server.';
+    status = 500;
+  }
+  if (err.type === 'entity.too.large') {
+    status = 413;
+    message = 'Data yang dikirim terlalu besar.';
+  }
+  const extra = {};
+  if (err.code === 'OUT_OF_RANGE') {
+    extra.code = err.code;
+    extra.distance_m = err.distance_m;
+    extra.radius_m = err.radius_m;
+  }
+  res.status(status).json({ error: message, ...extra });
+});
+
+const useTls = Boolean(process.env.SSL_KEY && process.env.SSL_CERT);
+let server = app;
+if (useTls) {
+  server = https.createServer(
+    {
+      key: fs.readFileSync(process.env.SSL_KEY),
+      cert: fs.readFileSync(process.env.SSL_CERT),
+    },
+    app
+  );
+}
+const scheme = useTls ? 'https' : 'http';
+
+server.listen(PORT, () => {
+  const office = getOffice();
+  const network = Object.values(os.networkInterfaces())
+    .flat()
+    .filter((iface) => iface && iface.family === 'IPv4' && !iface.internal)
+    .map((iface) => iface.address);
+
+  console.log(`\n  AbsenKu berjalan di ${scheme}://localhost:${PORT}`);
+  console.log(`  Panel admin    : ${scheme}://localhost:${PORT}/admin`);
+  console.log(
+    `  Akun default   : superadmin / ${process.env.SUPERADMIN_PASSWORD ? '(dari SUPERADMIN_PASSWORD)' : 'superadmin123'} (superadmin)`
+  );
+  console.log(
+    `                   admin / ${process.env.ADMIN_PASSWORD ? '(dari ADMIN_PASSWORD)' : 'admin123'} (admin)`
+  );
+  console.log(`  Kantor         : ${office.name} (${office.lat}, ${office.lng}) radius ${office.radius_m} m`);
+  console.log(`  Zona waktu     : ${office.timezone}`);
+  if (network.length) {
+    console.log(`  Akses jaringan : ${network.map((ip) => `${scheme}://${ip}:${PORT}`).join(', ')}`);
+  }
+  if (!useTls && network.length) {
+    console.log(
+      '\n  Catatan: kamera dan GPS browser hanya aktif di localhost atau HTTPS.\n' +
+        '  Untuk membuka dari HP, gunakan HTTPS (set SSL_KEY & SSL_CERT atau reverse proxy).\n'
+    );
+  } else {
+    console.log('');
+  }
+});
+

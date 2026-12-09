@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4338ca">
+  <title>Panel Admin — AbsenKu</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- ============================ LOGIN ============================ -->
+<section id="adminLoginView" class="admin-login">
+  <div class="admin-login-card">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.2-7 10-4-1.8-7-5.6-7-10V6l7-3Z"/><path d="M8.8 12.2l2.1 2.1 4.3-4.3"/></svg>
+      </span>
+      AbsenKu
+    </div>
+    <h1>Panel Admin</h1>
+    <p class="muted">Kelola QR absensi, data kehadiran, karyawan, dan lokasi kantor.</p>
+
+    <form id="adminLoginForm">
+      <label class="field">
+        <span>Nama pengguna</span>
+        <input id="adminUsername" type="text" placeholder="Contoh: superadmin" autocomplete="username" maxlength="24" required>
+      </label>
+      <label class="field">
+        <span>Kata sandi</span>
+        <input id="adminPassword" type="password" placeholder="Masukkan kata sandi" maxlength="72" autocomplete="current-password" required>
+      </label>
+      <button class="btn btn-primary btn-lg btn-block" type="submit" id="adminLoginBtn">Masuk ke panel</button>
+      <p id="adminLoginError" class="form-error hidden" role="alert"></p>
+    </form>
+
+    <div class="demo-box">
+      <strong>Akun default</strong>
+      <span>Superadmin: <code>superadmin</code> / <code>superadmin123</code></span>
+      <span>Admin: <code>admin</code> / <code>admin123</code></span>
+      <span>Ganti lewat <code>SUPERADMIN_PASSWORD</code> dan <code>ADMIN_PASSWORD</code>.</span>
+    </div>
+
+    <a class="back-link" href="/">← Kembali ke halaman karyawan</a>
+  </div>
+</section>
+
+<!-- ============================= ADMIN =========================== -->
+<div id="adminView" class="admin-shell hidden">
+  <header class="admin-topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.2-7 10-4-1.8-7-5.6-7-10V6l7-3Z"/><path d="M8.8 12.2l2.1 2.1 4.3-4.3"/></svg>
+      </span>
+      AbsenKu
+    </div>
+    <div class="admin-user">
+      <span class="badge badge-neutral" id="adminIdentity">Admin</span>
+      <button id="adminLogout" class="icon-btn" title="Keluar" aria-label="Keluar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <nav class="admin-tabs" aria-label="Menu admin">
+    <button data-tab="kiosk" class="is-active">QR Kiosk</button>
+    <button data-tab="attendance">Data Absensi</button>
+    <button data-tab="employees">Karyawan</button>
+    <button data-tab="settings">Pengaturan</button>
+    <button data-tab="users" id="tabUsers" class="hidden">Akun Admin</button>
+  </nav>
+
+  <!-- Kiosk -->
+  <section data-panel="kiosk">
+    <div class="kiosk-grid">
+      <div class="card kiosk-card">
+        <span class="eyebrow">QR absensi kantor</span>
+        <h2>Pindai untuk absen</h2>
+        <p class="muted">Tampilkan layar ini di kantor. QR berganti otomatis setiap menit.</p>
+
+        <div class="qr-display">
+          <img id="kioskQr" alt="QR code absensi kantor">
+        </div>
+        <div class="qr-code-line">Kode manual: <code id="kioskCode">—</code></div>
+        <div class="progress"><span id="kioskProgress"></span></div>
+        <p class="hint" id="kioskTimer">Memuat QR…</p>
+      </div>
+
+      <aside class="card kiosk-side">
+        <h3>Petunjuk karyawan</h3>
+        <ol class="steps-list">
+          <li>Masuk ke AbsenKu di HP masing-masing.</li>
+          <li>Pindai QR pada layar ini (atau masukkan kode manual).</li>
+          <li>Ambil selfie dan izinkan akses lokasi.</li>
+          <li>Kirim absensi dari dalam area kantor.</li>
+        </ol>
+
+        <div class="office-mini">
+          <strong id="kioskOfficeName">—</strong>
+          <span id="kioskOfficeCoords">—</span>
+          <span id="kioskOfficeRadius">—</span>
+          <span id="kioskOfficeHours">—</span>
+        </div>
+
+        <button id="resetQr" class="btn btn-ghost btn-sm">Reset kunci QR</button>
+        <p class="hint">Reset membuat semua QR lama langsung tidak berlaku.</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Attendance -->
+  <section data-panel="attendance" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Data absensi</h2>
+        <p>Rekap kehadiran karyawan berdasarkan rentang tanggal.</p>
+      </div>
+      <div class="filters">
+        <label>Dari<input type="date" id="fromDate"></label>
+        <label>Sampai<input type="date" id="toDate"></label>
+        <button id="loadAttendance" class="btn btn-primary btn-sm">Terapkan</button>
+        <button id="exportCsv" class="btn btn-secondary btn-sm">Unduh CSV</button>
+      </div>
+    </div>
+
+    <div id="statsGrid" class="stats-grid"></div>
+
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Karyawan</th>
+            <th>Tanggal</th>
+            <th>Masuk</th>
+            <th>Keluar</th>
+            <th>Jarak</th>
+            <th>Foto</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="attendanceBody">
+          <tr><td colspan="7" class="empty-state">Memuat data…</td></tr>
+        </tbody>
+      </table>
+      <div class="table-footer">
+        <span id="attendanceCount">—</span>
+        <span class="hint" style="margin:0">Klik foto untuk memperbesar.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Employees -->
+  <section data-panel="employees" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Karyawan</h2>
+        <p>Kelola akun NIP dan PIN untuk masuk ke aplikasi absensi.</p>
+      </div>
+      <button id="addEmployee" class="btn btn-primary btn-sm">+ Tambah karyawan</button>
+    </div>
+
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Nama</th>
+            <th>NIP</th>
+            <th>Status</th>
+            <th>Total absensi</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="employeeBody">
+          <tr><td colspan="5" class="empty-state">Memuat data…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section data-panel="settings" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Pengaturan kantor</h2>
+        <p>Radius GPS dan jam kerja dipakai untuk memvalidasi absensi.</p>
+      </div>
+    </div>
+
+    <div class="card office-form-card">
+      <form id="officeForm">
+        <label class="field">
+          <span>Nama kantor</span>
+          <input id="officeNameInput" required>
+        </label>
+
+        <div class="form-grid">
+          <label class="field">
+            <span>Latitude</span>
+            <input id="officeLat" type="number" step="0.000001" required>
+          </label>
+          <label class="field">
+            <span>Longitude</span>
+            <input id="officeLng" type="number" step="0.000001" required>
+          </label>
+          <label class="field">
+            <span>Radius absensi (meter)</span>
+            <input id="officeRadius" type="number" min="20" max="5000" step="10" required>
+          </label>
+          <label class="field">
+            <span>Zona waktu</span>
+            <select id="officeTz">
+              <option value="Asia/Jakarta">WIB (Asia/Jakarta)</option>
+              <option value="Asia/Makassar">WITA (Asia/Makassar)</option>
+              <option value="Asia/Jayapura">WIT (Asia/Jayapura)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Jam masuk</span>
+            <input id="workStart" type="time" required>
+          </label>
+          <label class="field">
+            <span>Jam pulang</span>
+            <input id="workEnd" type="time" required>
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button type="button" id="useMyLocation" class="btn btn-secondary">Gunakan lokasi saya</button>
+          <button type="submit" class="btn btn-primary" id="saveOffice">Simpan pengaturan</button>
+        </div>
+        <p class="hint">Tip: buka halaman ini di lokasi kantor, lalu tekan “Gunakan lokasi saya” agar koordinat presisi.</p>
+      </form>
+    </div>
+  </section>
+
+  <!-- Akun admin -->
+  <section data-panel="users" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Akun admin</h2>
+        <p>Kelola akun yang dapat masuk ke panel. Hanya superadmin yang dapat mengubah daftar ini.</p>
+      </div>
+      <button id="addAdminUser" class="btn btn-primary btn-sm">+ Tambah admin</button>
+    </div>
+
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Nama</th>
+            <th>Nama pengguna</th>
+            <th>Peran</th>
+            <th>Status</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="adminUserBody">
+          <tr><td colspan="5" class="empty-state">Memuat data…</td></tr>
+        </tbody>
+      </table>
+      <div class="table-footer">
+        <span id="adminUserCount">—</span>
+        <span class="hint" style="margin:0">Minimal satu superadmin aktif harus tersedia.</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ======================== MODAL KARYAWAN ====================== -->
+<div id="employeeModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="employeeModalTitle">
+  <div class="modal-card" style="width:min(440px,100%)">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow" id="employeeModalEyebrow">Karyawan baru</p>
+        <h2 id="employeeModalTitle">Tambah karyawan</h2>
+      </div>
+      <button id="employeeModalClose" class="icon-btn" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <form id="employeeForm">
+      <input type="hidden" id="employeeId">
+      <label class="field">
+        <span>NIP</span>
+        <input id="employeeNip" maxlength="24" required placeholder="Contoh: 1004" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Nama lengkap</span>
+        <input id="employeeName" maxlength="80" required placeholder="Nama karyawan" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>PIN <small class="muted" id="pinHint"></small></span>
+        <input id="employeePin" type="text" maxlength="32" placeholder="Minimal 4 karakter" autocomplete="new-password">
+      </label>
+      <label class="checkbox-row hidden" id="activeRow">
+        <input type="checkbox" id="employeeActive"> Akun aktif (bisa masuk)
+      </label>
+      <p id="employeeFormError" class="form-error hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="employeeCancel" class="btn btn-ghost">Batal</button>
+        <button type="submit" id="employeeSave" class="btn btn-primary">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ======================== MODAL AKUN ADMIN ==================== -->
+<div id="adminUserModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="adminUserModalTitle">
+  <div class="modal-card" style="width:min(440px,100%)">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow" id="adminUserModalEyebrow">Akun baru</p>
+        <h2 id="adminUserModalTitle">Tambah admin</h2>
+      </div>
+      <button id="adminUserModalClose" class="icon-btn" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <form id="adminUserForm">
+      <input type="hidden" id="adminUserId">
+      <label class="field">
+        <span>Nama pengguna</span>
+        <input id="adminUserUsername" maxlength="24" required placeholder="Contoh: admin2" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Nama lengkap</span>
+        <input id="adminUserName" maxlength="80" required placeholder="Nama admin" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Peran</span>
+        <select id="adminUserRole">
+          <option value="admin">Admin</option>
+          <option value="superadmin">Superadmin</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Kata sandi <small class="muted" id="adminUserPinHint"></small></span>
+        <input id="adminUserPassword" type="password" maxlength="72" placeholder="Minimal 8 karakter" autocomplete="new-password">
+      </label>
+      <label class="checkbox-row hidden" id="adminUserActiveRow">
+        <input type="checkbox" id="adminUserActive"> Akun aktif (bisa masuk)
+      </label>
+      <p id="adminUserFormError" class="form-error hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" id="adminUserCancel" class="btn btn-ghost">Batal</button>
+        <button type="submit" id="adminUserSave" class="btn btn-primary">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/admin.js"></script>
+</body>
+</html>

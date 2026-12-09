@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#4338ca">
+  <title>AbsenKu — Absensi Selfie, GPS &amp; QR</title>
+  <meta name="description" content="Aplikasi absensi karyawan dengan verifikasi QR kantor, selfie, dan GPS.">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- ============================ LOGIN ============================ -->
+<section id="loginView" class="login-screen">
+  <div class="login-card">
+    <aside class="login-aside">
+      <div class="brand brand-light">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.2-7 10-4-1.8-7-5.6-7-10V6l7-3Z"/><path d="M8.8 12.2l2.1 2.1 4.3-4.3"/></svg>
+        </span>
+        AbsenKu
+      </div>
+
+      <h1>Absensi cepat,<br>akurat, dan aman.</h1>
+      <p class="aside-lead">Satu alur untuk check-in dan check-out: pindai QR kantor, ambil selfie, lalu kirim lokasi GPS Anda.</p>
+
+      <ul class="feature-list">
+        <li>
+          <span class="feature-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3M20 20h1M17 20h-1v-1"/></svg>
+          </span>
+          <div><strong>QR dinamis</strong><small>Kode berganti tiap 60 detik, tidak bisa difoto atau dipakai ulang.</small></div>
+        </li>
+        <li>
+          <span class="feature-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          </span>
+          <div><strong>Selfie kehadiran</strong><small>Foto diambil langsung dari kamera sebagai bukti kehadiran.</small></div>
+        </li>
+        <li>
+          <span class="feature-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <div><strong>Validasi GPS</strong><small>Absensi hanya bisa dikirim dari dalam radius kantor.</small></div>
+        </li>
+      </ul>
+
+      <p class="aside-foot">AbsenKu v1.0 · Absensi karyawan</p>
+    </aside>
+
+    <div class="login-panel">
+      <div class="brand brand-mobile">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.2-7 10-4-1.8-7-5.6-7-10V6l7-3Z"/><path d="M8.8 12.2l2.1 2.1 4.3-4.3"/></svg>
+        </span>
+        AbsenKu
+      </div>
+
+      <div class="login-heading">
+        <span class="eyebrow">Portal karyawan</span>
+        <h2>Masuk ke akun Anda</h2>
+        <p class="muted">Gunakan NIP dan PIN yang diberikan admin kantor.</p>
+      </div>
+
+      <form id="loginForm" novalidate>
+        <label class="field">
+          <span>NIP</span>
+          <input id="nip" name="nip" maxlength="24" autocomplete="username" placeholder="Contoh: 1001" required>
+        </label>
+        <label class="field">
+          <span>PIN</span>
+          <span class="password-field">
+            <input id="pin" name="pin" type="password" maxlength="32" autocomplete="current-password" placeholder="Masukkan PIN" required>
+            <button type="button" id="togglePin" class="pw-toggle" aria-label="Tampilkan PIN">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </span>
+        </label>
+        <button class="btn btn-primary btn-lg btn-block" type="submit" id="loginBtn">Masuk</button>
+        <p id="loginError" class="form-error hidden" role="alert"></p>
+      </form>
+
+      <div class="demo-box">
+        <strong>Akun demo</strong>
+        <span>NIP <code>1001</code> / <code>1002</code> / <code>1003</code> · PIN <code>1234</code></span>
+      </div>
+
+      <a class="admin-link" href="/admin">Masuk sebagai admin <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- ============================= APP ============================= -->
+<main id="appView" class="app-shell hidden">
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-3 8.2-7 10-4-1.8-7-5.6-7-10V6l7-3Z"/><path d="M8.8 12.2l2.1 2.1 4.3-4.3"/></svg>
+      </span>
+      AbsenKu
+    </a>
+    <div class="user-chip">
+      <div class="avatar" id="userInitial">A</div>
+      <div class="user-meta">
+        <strong id="userName">—</strong>
+        <span id="userNip">NIP —</span>
+      </div>
+      <button id="logoutBtn" class="icon-btn" title="Keluar" aria-label="Keluar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="hero-glow" aria-hidden="true"></div>
+    <div class="hero-head">
+      <div>
+        <p class="eyebrow light">Absensi hari ini</p>
+        <h2 id="clock" class="hero-clock">--:--:--</h2>
+        <p id="todayLabel" class="hero-date">Memuat tanggal…</p>
+      </div>
+      <span id="statusBadge" class="badge badge-neutral">Memuat…</span>
+    </div>
+
+    <div class="timeline">
+      <div class="tl-item" id="inItem">
+        <div class="tl-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M7 8l5 5 5-5"/></svg>
+        </div>
+        <div class="tl-body">
+          <span class="tl-label">Masuk</span>
+          <strong class="tl-time" id="inTime">--:--</strong>
+          <span class="tl-meta" id="inMeta">Belum absen</span>
+        </div>
+        <img id="inPhoto" class="tl-photo hidden" alt="Foto absen masuk">
+      </div>
+      <div class="tl-sep" aria-hidden="true"></div>
+      <div class="tl-item" id="outItem">
+        <div class="tl-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-9"/><path d="M7 16l5-5 5 5"/></svg>
+        </div>
+        <div class="tl-body">
+          <span class="tl-label">Keluar</span>
+          <strong class="tl-time" id="outTime">--:--</strong>
+          <span class="tl-meta" id="outMeta">Belum absen</span>
+        </div>
+        <img id="outPhoto" class="tl-photo hidden" alt="Foto absen keluar">
+      </div>
+    </div>
+
+    <button id="absenBtn" class="btn btn-light btn-lg btn-block">Absen Masuk</button>
+    <p class="hero-hint" id="absenHint">Pindai QR kantor, ambil selfie, lalu kirim lokasi Anda.</p>
+  </section>
+
+  <div class="app-grid">
+    <section class="card">
+      <div class="card-head">
+        <div class="card-title">
+          <span class="icon-chip" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <div>
+            <h3>Lokasi kantor</h3>
+            <p id="officeName" class="muted small">—</p>
+          </div>
+        </div>
+        <button id="refreshLoc" class="btn btn-ghost btn-sm">Perbarui</button>
+      </div>
+      <div class="distance-row">
+        <div>
+          <span class="muted small">Jarak Anda ke kantor</span>
+          <strong id="myDistance">Mendeteksi…</strong>
+        </div>
+        <span id="radiusPill" class="badge badge-neutral">radius —</span>
+      </div>
+      <div class="progress" aria-hidden="true"><span id="geoFill"></span></div>
+      <p class="hint" id="geoHint">Izinkan akses lokasi agar jarak ke kantor bisa dihitung.</p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h3>Ringkasan bulan ini</h3>
+      </div>
+      <div class="mini-stats">
+        <div class="mini-stat">
+          <span class="mini-value" id="monthPresent">0</span>
+          <span class="mini-label">Hari hadir</span>
+        </div>
+        <div class="mini-stat">
+          <span class="mini-value warn" id="monthLate">0</span>
+          <span class="mini-label">Terlambat</span>
+        </div>
+      </div>
+      <div class="work-hours">
+        <span class="icon-chip sm" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        </span>
+        <div>
+          <strong id="workHours">08:00 – 17:00</strong>
+          <span class="muted small">Jam kerja kantor</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="card history-card">
+    <div class="card-head">
+      <h3>Riwayat 7 hari terakhir</h3>
+      <span class="muted small">Masuk / keluar</span>
+    </div>
+    <div id="historyList" class="history-list">
+      <p class="empty-state">Memuat riwayat…</p>
+    </div>
+  </section>
+
+  <footer class="app-footer">AbsenKu · Data absensi tersimpan di server kantor.</footer>
+</main>
+
+<!-- ============================ MODAL ============================ -->
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card">
+    <header class="modal-head">
+      <div>
+        <p class="eyebrow" id="modalEyebrow">Absen masuk</p>
+        <h2 id="modalTitle">Verifikasi kehadiran</h2>
+      </div>
+      <button id="modalClose" class="icon-btn" aria-label="Tutup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+
+    <div class="steps" aria-hidden="true">
+      <div class="step is-active" data-step="1"><span>1</span>Pindai QR</div>
+      <div class="step" data-step="2"><span>2</span>Selfie</div>
+      <div class="step" data-step="3"><span>3</span>Lokasi</div>
+    </div>
+
+    <!-- Step 1 -->
+    <div class="step-panel" data-panel="1">
+      <h3>Pindai QR kantor</h3>
+      <p class="muted small">Arahkan kamera ke QR yang tampil di layar kantor, atau masukkan kodenya secara manual.</p>
+
+      <div class="camera-box qr-box" id="qrBox">
+        <video id="qrVideo" playsinline muted></video>
+        <canvas id="qrCanvas" hidden></canvas>
+        <div class="scan-frame" aria-hidden="true"><span></span></div>
+        <div class="cam-placeholder" id="qrPlaceholder">Kamera belum aktif</div>
+      </div>
+
+      <div class="camera-actions">
+        <button id="qrStart" class="btn btn-secondary">Nyalakan kamera</button>
+        <button id="qrStop" class="btn btn-ghost hidden">Hentikan</button>
+      </div>
+
+      <div class="divider"><span>atau masukkan kode manual</span></div>
+      <div class="input-row">
+        <input id="qrInput" maxlength="20" placeholder="Contoh: ABS-1-AB23CD" autocomplete="off" autocapitalize="characters">
+        <button id="qrManual" class="btn btn-secondary">Gunakan</button>
+      </div>
+      <p id="qrStatus" class="status-line" role="status" aria-live="polite"></p>
+
+      <div class="modal-actions">
+        <span></span>
+        <button id="next1" class="btn btn-primary" disabled>Lanjut</button>
+      </div>
+    </div>
+
+    <!-- Step 2 -->
+    <div class="step-panel hidden" data-panel="2">
+      <h3>Ambil selfie</h3>
+      <p class="muted small">Posisikan wajah di tengah bingkai. Foto dipakai sebagai bukti kehadiran.</p>
+
+      <div class="camera-box selfie-box" id="selfieBox">
+        <video id="selfieVideo" playsinline autoplay muted></video>
+        <img id="selfiePreview" class="hidden" alt="Pratinjau selfie">
+        <canvas id="selfieCanvas" hidden></canvas>
+        <div class="cam-placeholder" id="selfiePlaceholder">Kamera belum aktif</div>
+      </div>
+
+      <div class="camera-actions">
+        <button id="selfieStart" class="btn btn-secondary">Nyalakan kamera</button>
+        <button id="selfieCapture" class="btn btn-primary hidden">Ambil foto</button>
+        <button id="selfieRetake" class="btn btn-ghost hidden">Ulangi</button>
+      </div>
+
+      <label class="upload-alt">
+        Kamera bermasalah?
+        <span>Unggah foto<input type="file" id="selfieUpload" accept="image/*" capture="user" hidden></span>
+      </label>
+      <p id="selfieStatus" class="status-line" role="status" aria-live="polite"></p>
+
+      <div class="modal-actions">
+        <button id="back2" class="btn btn-ghost">Kembali</button>
+        <button id="next2" class="btn btn-primary" disabled>Lanjut</button>
+      </div>
+    </div>
+
+    <!-- Step 3 -->
+    <div class="step-panel hidden" data-panel="3">
+      <h3>Lokasi &amp; kirim</h3>
+      <p class="muted small">Pastikan Anda berada di dalam area kantor. Absensi ditolak jika di luar radius.</p>
+
+      <div class="loc-card">
+        <div class="loc-head">
+          <span class="icon-chip" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-5.6 7-11a7 7 0 1 0-14 0c0 5.4 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <div>
+            <strong id="locDistance">Mengambil lokasi…</strong>
+            <span class="muted small" id="locAccuracy">GPS</span>
+          </div>
+        </div>
+        <div class="progress"><span id="locFill"></span></div>
+        <p class="hint" id="locHint">Mohon izinkan akses lokasi pada browser.</p>
+      </div>
+
+      <div class="review-row">
+        <div class="review-item">
+          <span class="review-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3M20 20h1M17 20h-1v-1"/></svg>
+          </span>
+          <div><span class="muted small">QR kantor</span><strong id="reviewQr">—</strong></div>
+        </div>
+        <div class="review-item">
+          <span class="review-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l1.5-2h7L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          </span>
+          <div><span class="muted small">Selfie</span><strong id="reviewPhoto">—</strong></div>
+        </div>
+      </div>
+
+      <div class="camera-actions">
+        <button id="locRefresh" class="btn btn-secondary">Perbarui lokasi</button>
+      </div>
+      <p id="locStatus" class="status-line" role="status" aria-live="polite"></p>
+
+      <div class="modal-actions">
+        <button id="back3" class="btn btn-ghost">Kembali</button>
+        <button id="submitAbsen" class="btn btn-primary" disabled>Kirim absensi</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/vendor/jsqr.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
