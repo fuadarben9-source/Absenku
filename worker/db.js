@@ -164,7 +164,7 @@ async function seed(env) {
   if (!office) {
     await run(
       env,
-      'INSERT INTO offices (name, lat, lng, radius_m, timezone, work_start, work_end) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT OR IGNORE INTO offices (id, name, lat, lng, radius_m, timezone, work_start, work_end) VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
       'Kantor Pusat',
       -6.175392,
       106.827153,
