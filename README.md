@@ -2,8 +2,16 @@
 
 Aplikasi absensi karyawan berbasis web. Setiap absensi diverifikasi dengan **QR kantor yang berganti otomatis**, **selfie**, dan **lokasi GPS** yang harus berada di dalam radius kantor.
 
+Tersedia dua cara menjalankan:
+
+- **Node.js + Express** (lokal/server kantor) — database SQLite, foto di folder `uploads/`.
+- **Cloudflare Workers** (online, tanpa server) — database D1, foto di Workers KV.
+
 ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524-339933?logo=node.js&logoColor=white)
 ![Express](https://img.shields.io/badge/Express-4.x-000000?logo=express)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
+
+**Demo online:** <https://absenku.absenku-fuad.workers.dev> · Panel admin: <https://absenku.absenku-fuad.workers.dev/admin>
 
 ## Fitur
 
@@ -26,10 +34,11 @@ Aplikasi absensi karyawan berbasis web. Setiap absensi diverifikasi dengan **QR 
 - Reset kunci QR (membatalkan semua QR lama).
 
 **Teknis**
-- Database SQLite bawaan Node (`node:sqlite`) — tanpa server database terpisah.
+- **Node:** database SQLite bawaan Node (`node:sqlite`) — tanpa server database terpisah.
+- **Cloudflare:** Cloudflare Workers + D1 (SQL) + Workers KV (foto), tanpa server yang perlu dinyalakan.
 - QR ditandatangani HMAC-SHA256, berganti tiap menit; kode kedaluwarsa tidak bisa dipakai ulang.
-- PIN disimpan sebagai hash `scrypt` + salt.
-- Foto disimpan di `uploads/` dan hanya bisa diakses oleh sesi yang login.
+- PIN/kata sandi disimpan sebagai hash `scrypt` (Node) atau PBKDF2-SHA256 (Cloudflare), masing-masing dengan salt.
+- Foto hanya bisa diakses oleh sesi yang login (karyawan hanya foto miliknya).
 - Validasi jarak, ukuran/format foto, dan validasi input dilakukan di server.
 - CSP, cookie `HttpOnly` + `SameSite=Lax`, pembatasan percobaan login.
 
@@ -59,8 +68,6 @@ Buka:
 | 1002 | 1234 | Siti Aminah   |
 | 1003 | 1234 | Agus Pratama  |
 
-Kata sandi admin default: **`admin123`** (ubah lewat `ADMIN_PASSWORD`).
-
 **Akun panel admin**
 
 | Nama pengguna | Kata sandi     | Peran        | Kemampuan |
@@ -70,7 +77,49 @@ Kata sandi admin default: **`admin123`** (ubah lewat `ADMIN_PASSWORD`).
 
 Ubah kata sandi lewat `SUPERADMIN_PASSWORD` / `ADMIN_PASSWORD` sebelum dipakai sungguhan, atau tambah/ubah akun di **Panel Admin → Akun Admin** (khusus superadmin).
 
+> Pada versi **Node**, variabel `SUPERADMIN_PASSWORD`/`ADMIN_PASSWORD` menyinkronkan kata sandi akun bawaan setiap server start. Pada versi **Cloudflare**, nilai itu hanya dipakai saat seed pertama; setelah itu gunakan menu **Akun Admin** untuk mengganti kata sandi.
+
 > Data demo (3 karyawan + kantor contoh di Jakarta) dibuat otomatis saat pertama kali dijalankan.
+
+## Deploy ke Cloudflare Workers
+
+Versi Cloudflare memakai **D1** (database) dan **Workers KV** (foto selfie). Tidak ada server yang perlu menyala, dan HTTPS otomatis aktif sehingga kamera/GPS bisa dipakai dari HP.
+
+```bash
+npm install
+
+# 1. Login akun Cloudflare (browser akan terbuka)
+npx wrangler login
+
+# 2. Buat database & penyimpanan foto
+npx wrangler d1 create absenku
+npx wrangler kv namespace create ABSENKU_PHOTOS
+```
+
+Salin `database_id` dan `id` namespace KV dari output ke `wrangler.toml` (binding harus tetap `DB` dan `PHOTOS`), lalu:
+
+```bash
+npx wrangler deploy
+```
+
+Skema tabel dan data demo dibuat otomatis pada permintaan API pertama. URL akan berbentuk `https://<nama-worker>.<subdomain>.workers.dev`.
+
+**Mengganti kata sandi awal (disarankan):** set secret **sebelum** deploy/permintaan pertama, atau ubah setelahnya lewat **Panel Admin → Akun Admin**.
+
+```bash
+npx wrangler secret put SUPERADMIN_PASSWORD
+npx wrangler secret put ADMIN_PASSWORD
+```
+
+Perintah berguna:
+
+```bash
+npx wrangler dev       # jalankan worker secara lokal
+npx wrangler tail      # pantau log produksi
+npx wrangler deploy    # deploy ulang setelah perubahan
+```
+
+> Foto pada versi Cloudflare disimpan di Workers KV (batas gratis 1 GB). Untuk volume besar, ganti binding `PHOTOS` ke R2 setelah R2 diaktifkan di dashboard Cloudflare.
 
 ## Langkah pertama (penting)
 
@@ -85,6 +134,8 @@ Jarak divalidasi ulang di server. Toleransi tambahan mengikuti akurasi GPS maksi
 ## Akses dari HP (HTTPS)
 
 Browser hanya mengizinkan kamera dan GPS pada **localhost** atau **HTTPS**. Jika aplikasi dibuka lewat `http://192.168.x.x`, kamera/geolokasi akan diblokir.
+
+> Jika memakai **Cloudflare Workers**, HTTPS sudah otomatis — bagian ini hanya diperlukan untuk versi Node yang dijalankan di jaringan kantor.
 
 Pilihan yang didukung:
 
@@ -139,6 +190,8 @@ Semua konfigurasi opsional. Untuk `.env`, jalankan dengan `npm run start:env`; a
 | `SSL_KEY`             | —                | Path private key PEM; aktifkan HTTPS bila diisi bersama `SSL_CERT`. |
 | `SSL_CERT`            | —                | Path sertifikat PEM. |
 
+> Tabel di atas berlaku untuk versi **Node**. Untuk versi Cloudflare, gunakan `npx wrangler secret put NAMA_SECRET`; binding D1/KV diatur di `wrangler.toml`.
+
 Contoh PowerShell:
 
 ```powershell
@@ -154,14 +207,18 @@ server.js            API Express, sesi, validasi absensi, rute admin
 src/db.js            Skema SQLite, seed data, hash & verifikasi PIN
 src/qr.js            Pembuatan & verifikasi QR dinamis (HMAC)
 src/util.js          Haversine, tanggal/zona waktu, penyimpanan selfie, CSV
+worker/index.js      Versi Cloudflare Workers (router API + aset statis)
+worker/db.js         Skema D1, seed data, helper query
+worker/lib.js        Hash PBKDF2, QR HMAC, cookie, selfie KV (Web Crypto)
+wrangler.toml        Konfigurasi deploy Workers, D1, dan KV
 public/index.html    Halaman karyawan
 public/app.js        Alur login, QR scanner, selfie, GPS, submit
 public/admin.html    Panel admin
 public/admin.js      Kiosk QR, rekap, karyawan, pengaturan
 public/style.css     Desain responsif (karyawan & admin)
 public/vendor/jsqr.js  Library pemindai QR (jsQR, Apache-2.0)
-data/absensi.db      Database (dibuat otomatis)
-uploads/             Foto selfie (dibuat otomatis)
+data/absensi.db      Database Node (dibuat otomatis)
+uploads/             Foto selfie Node (dibuat otomatis)
 ```
 
 ## API singkat
@@ -183,17 +240,25 @@ uploads/             Foto selfie (dibuat otomatis)
 
 ## Data & backup
 
+**Versi Node**
 - Database: `data/absensi.db` (mode WAL, file `*.db-wal`/`*.db-shm` ikut dibuat).
 - Foto: `uploads/`.
 - Backup: hentikan server, salin folder `data/` dan `uploads/`.
 - Reset total: hentikan server, hapus `data/` dan `uploads/`, jalankan ulang — data demo akan dibuat kembali.
 
-Sesi login disimpan di memori, jadi semua pengguna akan logout saat server di-restart.
+Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat server di-restart.
+
+**Versi Cloudflare**
+- Database: D1 (`wrangler d1 execute absenku --remote --command "..."`).
+- Foto: Workers KV (namespace `ABSENKU_PHOTOS`).
+- Backup D1: `npx wrangler d1 export absenku --remote --output backup.sql`.
+- Reset data: jalankan `DELETE FROM ...` lewat `wrangler d1 execute`, atau buat ulang database.
+- Sesi login disimpan di tabel `sessions` pada D1, sehingga tetap aktif meski worker restart.
 
 ## Catatan keamanan & batasan
 
-- Ganti `SUPERADMIN_PASSWORD`, `ADMIN_PASSWORD`, dan PIN karyawan sebelum dipakai sungguhan.
-- Gunakan HTTPS di produksi; jangan mengekspos panel admin ke internet tanpa perlindungan tambahan (VPN/IP allowlist).
+- **Segera ganti kata sandi default** (`superadmin123` / `admin123`) dan PIN karyawan sebelum dipakai sungguhan — apalagi jika URL-nya publik.
+- Gunakan HTTPS di produksi; jangan mengekspos panel admin ke internet tanpa perlindungan tambahan (VPN/IP allowlist). Cloudflare Workers sudah HTTPS, tetapi panel admin tetap dapat diakses publik.
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
 - QR berlaku ±60 detik (kode jendela sebelumnya masih diterima saat pergantian). Karyawan yang sudah berada di radius tetap perlu selfie.
 - GPS dapat dimanipulasi pada perangkat yang di-root/jailbreak. Untuk kebutuhan audit tinggi, tambahkan verifikasi perangkat/attestation.
@@ -210,7 +275,10 @@ Sesi login disimpan di memori, jadi semua pengguna akan logout saat server di-re
 | QR tidak valid | QR berganti tiap menit. Pindai QR terbaru di halaman kiosk; jika perlu, reset kunci QR. |
 | Port 3000 dipakai | Jalankan `PORT=4000 npm start` (PowerShell: `$env:PORT=4000; npm start`). |
 | HP membuka tetapi kamera error | Alamat `http://` di LAN tidak dianggap aman oleh browser. Gunakan HTTPS. |
+| `wrangler deploy` gagal: subdomain | Daftarkan subdomain `*.workers.dev` di dashboard Cloudflare (Workers & Pages → Change subdomain), lalu deploy ulang. |
+| Cloudflare: error `D1_...` / tabel belum ada | Pastikan binding `DB` di `wrangler.toml` menunjuk database yang benar, lalu buka aplikasi sekali agar skema dibuat otomatis. |
+| Cloudflare: `R2` tidak bisa dibuat | R2 harus diaktifkan dulu di dashboard. Versi ini memakai Workers KV, jadi R2 tidak wajib. |
 
 ---
 
-Dibuat dengan Node.js, Express, `node:sqlite`, `qrcode`, dan `jsQR`.
+Dibuat dengan Node.js, Express, `node:sqlite`, `qrcode`, `jsQR`, dan Cloudflare Workers (D1 + KV).

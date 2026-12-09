@@ -7,7 +7,10 @@
   "scripts": {
     "start": "node server.js",
     "start:env": "node --env-file-if-exists=.env server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "worker:dev": "wrangler dev",
+    "worker:deploy": "wrangler deploy",
+    "worker:tail": "wrangler tail"
   },
   "engines": {
     "node": ">=24"
@@ -21,7 +24,12 @@
   "license": "MIT",
   "dependencies": {
     "express": "^4.21.2",
+    "hono": "^5.0.0",
     "jsqr": "^1.4.0",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
   }
 }

@@ -1,0 +1,20 @@
+name = "absenku"
+main = "worker/index.js"
+compatibility_date = "2026-12-09"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "absenku"
+database_id = "4a606e46-bc69-4fb6-a346-bf36d862b82f"
+
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "42808015a35041c9a331f411485d3a7d"
+
+[observability]
+enabled = true

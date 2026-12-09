@@ -1,0 +1,1047 @@
+'use strict';
+
+import { Hono } from 'hono';
+import qrcode from 'qrcode-generator';
+
+import {
+  httpError,
+  dayKey,
+  isValidDay,
+  isValidTimezone,
+  timeHM,
+  minutesOfDay,
+  dayLabel,
+  shortDayLabel,
+  haversine,
+  escapeCsv,
+  randomHex,
+  hashPassword,
+  verifyPassword,
+  createQr,
+  verifyQr,
+  getCookie,
+  sessionSetCookie,
+  sessionClearCookie,
+  saveSelfie,
+  removeUpload,
+  photoContentType,
+} from './lib.js';
+import {
+  all,
+  first,
+  run,
+  getSetting,
+  setSetting,
+  getOffice,
+  ensureReady,
+} from './db.js';
+
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const LOGIN_WINDOW_MS = 10 * 60 * 1000;
+
+const app = new Hono();
+
+/* ------------------------------------------------------------------ */
+/* Header keamanan                                                     */
+/* ------------------------------------------------------------------ */
+
+app.use('*', async (c, next) => {
+  await next();
+  const res = c.res;
+  const headers = new Headers(res.headers);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
+  headers.set('Referrer-Policy', 'same-origin');
+  headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+  );
+  c.res = new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Helper umum                                                         */
+/* ------------------------------------------------------------------ */
+
+function publicEmployee(row) {
+  return { id: row.id, nip: row.nip, name: row.name, role: row.role };
+}
+
+function publicAdmin(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.name,
+    role: row.role,
+    active: row.active,
+    created_at: row.created_at,
+  };
+}
+
+function publicOffice(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    lat: row.lat,
+    lng: row.lng,
+    radius_m: row.radius_m,
+    timezone: row.timezone,
+    work_start: row.work_start,
+    work_end: row.work_end,
+  };
+}
+
+function mapRecord(row, tz) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    type: row.type,
+    day: row.day,
+    ts: row.ts,
+    time: timeHM(row.ts, tz),
+    lat: row.lat,
+    lng: row.lng,
+    accuracy: row.accuracy,
+    distance_m: row.distance_m,
+    photo: row.photo,
+  };
+}
+
+function isLate(checkIn, workStart) {
+  return Boolean(checkIn) && minutesOfDay(checkIn.time) > minutesOfDay(workStart);
+}
+
+function parseCoordinate(value, label, min, max) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < min || num > max) {
+    throw httpError(400, `${label} tidak valid.`);
+  }
+  return num;
+}
+
+function parseTimeSetting(value, label) {
+  if (typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) {
+    throw httpError(400, `${label} harus berformat HH:MM.`);
+  }
+  return value;
+}
+
+function qrDataUrl(payload) {
+  const qr = qrcode(0, 'M');
+  qr.addData(payload);
+  qr.make();
+  return qr.createDataURL(8, 8);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sesi                                                                */
+/* ------------------------------------------------------------------ */
+
+async function createSession(env, data, ttlMs = SESSION_TTL_MS) {
+  const sid = randomHex(24);
+  await run(
+    env,
+    'INSERT INTO sessions (id, role, employee_id, admin_id, admin_role, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+    sid,
+    data.role,
+    data.employeeId ?? null,
+    data.adminId ?? null,
+    data.adminRole ?? null,
+    Date.now() + ttlMs
+  );
+  return sid;
+}
+
+async function getSession(env, request) {
+  const sid = getCookie(request, 'absensiku_sid');
+  if (!sid) return null;
+  const row = await first(env, 'SELECT * FROM sessions WHERE id = ?', sid);
+  if (!row) return null;
+  if (Number(row.expires_at) <= Date.now()) {
+    await run(env, 'DELETE FROM sessions WHERE id = ?', sid);
+    return null;
+  }
+  return {
+    sid,
+    role: row.role,
+    employeeId: row.employee_id,
+    adminId: row.admin_id,
+    adminRole: row.admin_role,
+  };
+}
+
+async function endSession(env, request) {
+  const session = await getSession(env, request);
+  if (session) await run(env, 'DELETE FROM sessions WHERE id = ?', session.sid);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pembatasan percobaan login                                          */
+/* ------------------------------------------------------------------ */
+
+function clientIp(request) {
+  return request.headers.get('cf-connecting-ip') || 'unknown';
+}
+
+async function throttleLogin(env, request) {
+  const ip = clientIp(request);
+  const now = Date.now();
+  let entry = await first(env, 'SELECT * FROM login_attempts WHERE ip = ?', ip);
+  if (!entry || Number(entry.reset_at) <= now) {
+    await run(
+      env,
+      'INSERT INTO login_attempts (ip, count, reset_at) VALUES (?, 0, ?) ON CONFLICT(ip) DO UPDATE SET count = 0, reset_at = excluded.reset_at',
+      ip,
+      now + LOGIN_WINDOW_MS
+    );
+    entry = { count: 0, reset_at: now + LOGIN_WINDOW_MS };
+  }
+  if (Number(entry.count) >= 10) {
+    throw httpError(429, 'Terlalu banyak percobaan masuk. Coba lagi dalam beberapa menit.');
+  }
+  return ip;
+}
+
+async function noteLoginFailure(env, ip) {
+  await run(env, 'UPDATE login_attempts SET count = count + 1 WHERE ip = ?', ip);
+}
+
+async function clearLoginFailures(env, ip) {
+  await run(env, 'DELETE FROM login_attempts WHERE ip = ?', ip);
+}
+
+/* ------------------------------------------------------------------ */
+/* Middleware otentikasi                                               */
+/* ------------------------------------------------------------------ */
+
+const requireEmployee = async (c, next) => {
+  const session = await getSession(c.env, c.req.raw);
+  if (!session || session.role !== 'employee') {
+    return c.json({ error: 'Sesi berakhir. Silakan masuk kembali.' }, 401);
+  }
+  const employee = await first(
+    c.env,
+    'SELECT id, nip, name, role, active FROM employees WHERE id = ?',
+    session.employeeId
+  );
+  if (!employee || !employee.active) {
+    await run(c.env, 'DELETE FROM sessions WHERE id = ?', session.sid);
+    return c.json({ error: 'Akun tidak aktif. Hubungi admin.' }, 401);
+  }
+  c.set('session', session);
+  c.set('employee', employee);
+  await next();
+};
+
+const requireAdmin = async (c, next) => {
+  const session = await getSession(c.env, c.req.raw);
+  if (!session || session.role !== 'admin' || !session.adminId) {
+    return c.json({ error: 'Silakan masuk sebagai admin.' }, 401);
+  }
+  const admin = await first(c.env, 'SELECT * FROM admins WHERE id = ?', session.adminId);
+  if (!admin || !admin.active) {
+    await run(c.env, 'DELETE FROM sessions WHERE id = ?', session.sid);
+    return c.json({ error: 'Akun admin tidak aktif. Hubungi superadmin.' }, 401);
+  }
+  c.set('session', session);
+  c.set('admin', admin);
+  await next();
+};
+
+const requireSuperadmin = async (c, next) => {
+  const admin = c.get('admin');
+  if (!admin || admin.role !== 'superadmin') {
+    return c.json({ error: 'Hanya superadmin yang boleh melakukan tindakan ini.' }, 403);
+  }
+  await next();
+};
+
+/* ------------------------------------------------------------------ */
+/* Helper data absensi                                                 */
+/* ------------------------------------------------------------------ */
+
+async function todayRows(env, employeeId, day) {
+  return all(
+    env,
+    'SELECT * FROM attendance WHERE employee_id = ? AND day = ? ORDER BY ts ASC',
+    employeeId,
+    day
+  );
+}
+
+async function summaryForMonth(env, employeeId, monthPrefix, workStart, tz) {
+  const rows = await all(
+    env,
+    "SELECT * FROM attendance WHERE employee_id = ? AND day LIKE ? AND type = 'in' ORDER BY day ASC",
+    employeeId,
+    `${monthPrefix}-%`
+  );
+  const late = rows.filter(
+    (row) => minutesOfDay(timeHM(row.ts, tz)) > minutesOfDay(workStart)
+  );
+  return { present: rows.length, late: late.length };
+}
+
+function buildDailyGroups(rows, tz) {
+  const map = new Map();
+  for (const row of rows) {
+    const key = `${row.employee_id}|${row.day}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        day: row.day,
+        employee: { id: row.employee_id, nip: row.nip, name: row.name },
+        in: null,
+        out: null,
+      });
+    }
+    const group = map.get(key);
+    group[row.type] = mapRecord(row, tz);
+  }
+  const groups = [...map.values()];
+  groups.sort((a, b) =>
+    a.day === b.day
+      ? a.employee.name.localeCompare(b.employee.name)
+      : b.day.localeCompare(a.day)
+  );
+  return groups;
+}
+
+async function statsForDay(env, day, tz, workStart) {
+  const totalRow = await first(
+    env,
+    'SELECT COUNT(*) AS total FROM employees WHERE active = 1'
+  );
+  const checkIns = await all(
+    env,
+    `SELECT a.employee_id, a.ts
+     FROM attendance a
+     JOIN employees e ON e.id = a.employee_id
+     WHERE a.day = ? AND a.type = 'in' AND e.active = 1`,
+    day
+  );
+  const present = new Set(checkIns.map((row) => row.employee_id)).size;
+  const late = checkIns.filter(
+    (row) => minutesOfDay(timeHM(row.ts, tz)) > minutesOfDay(workStart)
+  ).length;
+  const total = Number(totalRow?.total || 0);
+  return {
+    total_employees: total,
+    present,
+    late,
+    absent: Math.max(0, total - present),
+  };
+}
+
+async function readDateRange(env, query) {
+  const office = await getOffice(env);
+  const today = dayKey(new Date(), office.timezone);
+  const from = query.from ? String(query.from) : today;
+  const to = query.to ? String(query.to) : from;
+  if (!isValidDay(from) || !isValidDay(to)) {
+    throw httpError(400, 'Format tanggal tidak valid. Gunakan YYYY-MM-DD.');
+  }
+  if (from > to) throw httpError(400, 'Tanggal awal tidak boleh melewati tanggal akhir.');
+  const diff = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000;
+  if (diff > 92) throw httpError(400, 'Rentang tanggal maksimal 92 hari.');
+  return { from, to, office };
+}
+
+async function attendanceRowsBetween(env, from, to) {
+  return all(
+    env,
+    `SELECT a.*, e.nip, e.name
+     FROM attendance a
+     JOIN employees e ON e.id = a.employee_id
+     WHERE a.day BETWEEN ? AND ?
+     ORDER BY a.day DESC, a.ts ASC`,
+    from,
+    to
+  );
+}
+
+async function activeSuperadminCount(env, excludeId = 0) {
+  const row = await first(
+    env,
+    "SELECT COUNT(*) AS total FROM admins WHERE role = 'superadmin' AND active = 1 AND id != ?",
+    excludeId
+  );
+  return Number(row?.total || 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* API dasar                                                           */
+/* ------------------------------------------------------------------ */
+
+app.get('/api/health', (c) =>
+  c.json({ ok: true, app: 'AbsenKu', time: new Date().toISOString() })
+);
+
+app.use('/api/*', async (c, next) => {
+  await ensureReady(c.env);
+  await next();
+});
+
+/* ------------------------------------------------------------------ */
+/* Autentikasi karyawan                                                */
+/* ------------------------------------------------------------------ */
+
+app.post('/api/login', async (c) => {
+  const ip = await throttleLogin(c.env, c.req.raw);
+  const body = await c.req.json().catch(() => ({}));
+  const nip = String(body?.nip || '').trim();
+  const pin = String(body?.pin || '').trim();
+  if (!nip || !pin) throw httpError(400, 'NIP dan PIN wajib diisi.');
+
+  const employee = await first(c.env, 'SELECT * FROM employees WHERE nip = ?', nip);
+  if (!employee || !employee.active || !(await verifyPassword(pin, employee.pin))) {
+    await noteLoginFailure(c.env, ip);
+    throw httpError(401, 'NIP atau PIN salah.');
+  }
+  await clearLoginFailures(c.env, ip);
+
+  await endSession(c.env, c.req.raw);
+  const sid = await createSession(c.env, { role: 'employee', employeeId: employee.id });
+  c.header('Set-Cookie', sessionSetCookie(c.req.raw, sid, SESSION_TTL_MS / 1000));
+  return c.json({ employee: publicEmployee(employee) });
+});
+
+app.post('/api/logout', async (c) => {
+  await endSession(c.env, c.req.raw);
+  c.header('Set-Cookie', sessionClearCookie(c.req.raw));
+  return c.json({ ok: true });
+});
+
+app.get('/api/me', requireEmployee, (c) =>
+  c.json({ employee: publicEmployee(c.get('employee')) })
+);
+
+/* ------------------------------------------------------------------ */
+/* Data absensi karyawan                                               */
+/* ------------------------------------------------------------------ */
+
+app.get('/api/status', requireEmployee, async (c) => {
+  const employee = c.get('employee');
+  const office = await getOffice(c.env);
+  const tz = office.timezone;
+  const day = dayKey(new Date(), tz);
+  const rows = await todayRows(c.env, employee.id, day);
+  const checkIn = mapRecord(rows.find((row) => row.type === 'in'), tz);
+  const checkOut = mapRecord(rows.find((row) => row.type === 'out'), tz);
+  const late = isLate(checkIn, office.work_start);
+
+  const lastDays = [];
+  for (let i = 0; i < 7; i += 1) {
+    lastDays.push(dayKey(new Date(Date.now() - i * 86400000), tz));
+  }
+  const historyRows = await all(
+    c.env,
+    'SELECT * FROM attendance WHERE employee_id = ? AND day >= ? ORDER BY day DESC, ts ASC',
+    employee.id,
+    lastDays[lastDays.length - 1]
+  );
+  const grouped = new Map();
+  for (const row of historyRows) {
+    if (!grouped.has(row.day)) grouped.set(row.day, {});
+    grouped.get(row.day)[row.type] = mapRecord(row, tz);
+  }
+  const history = lastDays.map((historyDay) => {
+    const pair = grouped.get(historyDay) || {};
+    return {
+      day: historyDay,
+      label: shortDayLabel(historyDay),
+      checkIn: pair.in || null,
+      checkOut: pair.out || null,
+    };
+  });
+
+  const monthPrefix = day.slice(0, 7);
+  return c.json({
+    employee: publicEmployee(employee),
+    office: publicOffice(office),
+    today: {
+      day,
+      label: dayLabel(day),
+      checkIn,
+      checkOut,
+      complete: Boolean(checkIn && checkOut),
+      late,
+    },
+    history,
+    summary: {
+      month: monthPrefix,
+      ...(await summaryForMonth(c.env, employee.id, monthPrefix, office.work_start, tz)),
+    },
+    serverTime: new Date().toISOString(),
+  });
+});
+
+app.post('/api/validate-qr', requireEmployee, async (c) => {
+  const office = await getOffice(c.env);
+  const secret = await getSetting(c.env, 'qr_secret');
+  const body = await c.req.json().catch(() => ({}));
+  const input = String(body?.qr || '');
+  if (!input.trim()) throw httpError(400, 'Kode QR wajib diisi.');
+  if (!(await verifyQr(secret, office.id, input))) {
+    throw httpError(
+      422,
+      'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.'
+    );
+  }
+  return c.json({ ok: true, office: publicOffice(office) });
+});
+
+app.post('/api/attendance', requireEmployee, async (c) => {
+  const employee = c.get('employee');
+  let photoPath = null;
+  try {
+    const office = await getOffice(c.env);
+    const tz = office.timezone;
+    const secret = await getSetting(c.env, 'qr_secret');
+    const body = await c.req.json().catch(() => ({}));
+
+    const qr = String(body?.qr || '');
+    if (!(await verifyQr(secret, office.id, qr))) {
+      throw httpError(
+        422,
+        'QR code tidak valid atau sudah kedaluwarsa. Pindai ulang QR terbaru.'
+      );
+    }
+
+    const lat = parseCoordinate(body?.lat, 'Latitude', -90, 90);
+    const lng = parseCoordinate(body?.lng, 'Longitude', -180, 180);
+    const accuracy = Math.max(0, Math.min(100000, Number(body?.accuracy) || 0));
+
+    const day = dayKey(new Date(), tz);
+    const rows = await todayRows(c.env, employee.id, day);
+    const hasIn = rows.some((row) => row.type === 'in');
+    const hasOut = rows.some((row) => row.type === 'out');
+    if (hasIn && hasOut) {
+      throw httpError(409, 'Absensi hari ini sudah lengkap (masuk dan keluar).');
+    }
+    const type = hasIn ? 'out' : 'in';
+
+    const distance = Math.round(haversine(lat, lng, office.lat, office.lng) * 10) / 10;
+    const tolerance = Math.min(accuracy, 30);
+    if (distance > office.radius_m + tolerance) {
+      throw httpError(
+        422,
+        `Anda berada ${Math.round(distance)} m dari kantor. Radius absensi ${office.radius_m} m.`,
+        { code: 'OUT_OF_RANGE', distance_m: distance, radius_m: office.radius_m }
+      );
+    }
+
+    photoPath = await saveSelfie(c.env, body?.photo, employee.id);
+    const ts = new Date().toISOString();
+    try {
+      await run(
+        c.env,
+        `INSERT INTO attendance
+           (employee_id, office_id, type, ts, day, lat, lng, accuracy, distance_m, photo)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        employee.id,
+        office.id,
+        type,
+        ts,
+        day,
+        lat,
+        lng,
+        accuracy,
+        distance,
+        photoPath
+      );
+    } catch (insertErr) {
+      if (String(insertErr.message).includes('UNIQUE')) {
+        throw httpError(409, 'Absensi untuk tahap ini sudah tercatat. Muat ulang halaman.');
+      }
+      throw insertErr;
+    }
+
+    const updatedRows = await todayRows(c.env, employee.id, day);
+    const checkIn = mapRecord(updatedRows.find((item) => item.type === 'in'), tz);
+    const checkOut = mapRecord(updatedRows.find((item) => item.type === 'out'), tz);
+
+    return c.json(
+      {
+        ok: true,
+        type,
+        message:
+          type === 'in' ? 'Absen masuk berhasil dicatat.' : 'Absen keluar berhasil dicatat.',
+        record: mapRecord(
+          updatedRows.find((item) => item.type === type),
+          tz
+        ),
+        today: {
+          day,
+          checkIn,
+          checkOut,
+          complete: Boolean(checkIn && checkOut),
+          late: isLate(checkIn, office.work_start),
+        },
+      },
+      201
+    );
+  } catch (err) {
+    if (photoPath) await removeUpload(c.env, photoPath);
+    throw err;
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Admin                                                               */
+/* ------------------------------------------------------------------ */
+
+app.post('/api/admin/login', async (c) => {
+  const ip = await throttleLogin(c.env, c.req.raw);
+  const body = await c.req.json().catch(() => ({}));
+  const username = String(body?.username || '').trim().toLowerCase();
+  const password = String(body?.password || '');
+  if (!username || !password) {
+    throw httpError(400, 'Nama pengguna dan kata sandi wajib diisi.');
+  }
+
+  const admin = await first(c.env, 'SELECT * FROM admins WHERE username = ?', username);
+  if (!admin || !admin.active || !(await verifyPassword(password, admin.password))) {
+    await noteLoginFailure(c.env, ip);
+    throw httpError(401, 'Nama pengguna atau kata sandi salah.');
+  }
+  await clearLoginFailures(c.env, ip);
+
+  await endSession(c.env, c.req.raw);
+  const sid = await createSession(
+    c.env,
+    { role: 'admin', adminId: admin.id, adminRole: admin.role },
+    SESSION_TTL_MS
+  );
+  c.header('Set-Cookie', sessionSetCookie(c.req.raw, sid, SESSION_TTL_MS / 1000));
+  return c.json({ ok: true, role: 'admin', admin: publicAdmin(admin) });
+});
+
+app.get('/api/admin/me', requireAdmin, (c) =>
+  c.json({ role: 'admin', admin: publicAdmin(c.get('admin')) })
+);
+
+app.get('/api/admin/qr', requireAdmin, async (c) => {
+  const office = await getOffice(c.env);
+  const secret = await getSetting(c.env, 'qr_secret');
+  const qr = await createQr(secret, office.id);
+  return c.json({
+    office: publicOffice(office),
+    code: qr.code,
+    payload: qr.payload,
+    secondsLeft: qr.secondsLeft,
+    qr: qrDataUrl(qr.payload),
+  });
+});
+
+app.get('/api/admin/attendance', requireAdmin, async (c) => {
+  const { from, to, office } = await readDateRange(c.env, c.req.query());
+  const rows = await attendanceRowsBetween(c.env, from, to);
+  const groups = buildDailyGroups(rows, office.timezone);
+  return c.json({
+    from,
+    to,
+    office: publicOffice(office),
+    stats: await statsForDay(c.env, to, office.timezone, office.work_start),
+    rows: groups,
+  });
+});
+
+app.get('/api/admin/export', requireAdmin, async (c) => {
+  const { from, to, office } = await readDateRange(c.env, c.req.query());
+  const rows = await attendanceRowsBetween(c.env, from, to);
+  const groups = buildDailyGroups(rows, office.timezone);
+  const origin = new URL(c.req.url).origin;
+
+  const header = [
+    'Tanggal',
+    'Hari',
+    'NIP',
+    'Nama',
+    'Jam Masuk',
+    'Jam Keluar',
+    'Jarak Masuk (m)',
+    'Jarak Keluar (m)',
+    'Akurasi Masuk (m)',
+    'Akurasi Keluar (m)',
+    'Foto Masuk',
+    'Foto Keluar',
+  ];
+  const lines = [header.join(',')];
+  for (const group of groups) {
+    lines.push(
+      [
+        group.day,
+        dayLabel(group.day),
+        group.employee.nip,
+        group.employee.name,
+        group.in?.time || '',
+        group.out?.time || '',
+        group.in?.distance_m ?? '',
+        group.out?.distance_m ?? '',
+        group.in?.accuracy ?? '',
+        group.out?.accuracy ?? '',
+        group.in?.photo ? origin + group.in.photo : '',
+        group.out?.photo ? origin + group.out.photo : '',
+      ]
+        .map(escapeCsv)
+        .join(',')
+    );
+  }
+
+  const filename = `absensi-${from}-${to}.csv`;
+  return new Response(`\uFEFF${lines.join('\r\n')}`, {
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    },
+  });
+});
+
+app.get('/api/admin/employees', requireAdmin, async (c) => {
+  const rows = await all(
+    c.env,
+    `SELECT e.id, e.nip, e.name, e.active, e.created_at,
+            (SELECT COUNT(*) FROM attendance a WHERE a.employee_id = e.id) AS attendance_count
+     FROM employees e
+     ORDER BY e.active DESC, e.name ASC`
+  );
+  return c.json({ employees: rows });
+});
+
+app.post('/api/admin/employees', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const nip = String(body?.nip || '').trim();
+  const name = String(body?.name || '').trim();
+  const pin = String(body?.pin || '').trim();
+  if (!/^[A-Za-z0-9._-]{3,24}$/.test(nip)) {
+    throw httpError(
+      400,
+      'NIP harus 3-24 karakter (huruf, angka, titik, garis bawah, strip).'
+    );
+  }
+  if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+  if (!/^.{4,32}$/.test(pin)) throw httpError(400, 'PIN harus 4-32 karakter.');
+  if (await first(c.env, 'SELECT id FROM employees WHERE nip = ?', nip)) {
+    throw httpError(409, 'NIP sudah digunakan.');
+  }
+
+  await run(
+    c.env,
+    'INSERT INTO employees (nip, name, pin, role) VALUES (?, ?, ?, ?)',
+    nip,
+    name,
+    await hashPassword(pin),
+    'employee'
+  );
+  const employee = await first(
+    c.env,
+    'SELECT id, nip, name, active FROM employees WHERE nip = ?',
+    nip
+  );
+  return c.json({ employee }, 201);
+});
+
+app.put('/api/admin/employees/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const employee = await first(c.env, 'SELECT * FROM employees WHERE id = ?', id);
+  if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+
+  const body = await c.req.json().catch(() => ({}));
+  const name = body?.name !== undefined ? String(body.name).trim() : employee.name;
+  if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+
+  const active =
+    body?.active === undefined
+      ? employee.active
+      : body.active === true || body.active === 1
+        ? 1
+        : 0;
+
+  let pinHash = employee.pin;
+  if (body?.pin !== undefined && String(body.pin).trim() !== '') {
+    const pin = String(body.pin).trim();
+    if (!/^.{4,32}$/.test(pin)) throw httpError(400, 'PIN harus 4-32 karakter.');
+    pinHash = await hashPassword(pin);
+  }
+
+  await run(
+    c.env,
+    'UPDATE employees SET name = ?, active = ?, pin = ? WHERE id = ?',
+    name,
+    active,
+    pinHash,
+    id
+  );
+  const updated = await first(
+    c.env,
+    'SELECT id, nip, name, active, created_at FROM employees WHERE id = ?',
+    id
+  );
+  return c.json({ employee: updated });
+});
+
+app.delete('/api/admin/employees/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const employee = await first(c.env, 'SELECT * FROM employees WHERE id = ?', id);
+  if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+
+  const totalRow = await first(
+    c.env,
+    'SELECT COUNT(*) AS total FROM attendance WHERE employee_id = ?',
+    id
+  );
+  if (Number(totalRow?.total || 0) > 0) {
+    await run(c.env, 'UPDATE employees SET active = 0 WHERE id = ?', id);
+    return c.json({
+      ok: true,
+      deactivated: true,
+      message:
+        'Karyawan dinonaktifkan karena memiliki riwayat absensi (data tetap tersimpan).',
+    });
+  }
+  await run(c.env, 'DELETE FROM employees WHERE id = ?', id);
+  return c.json({ ok: true, deleted: true, message: 'Karyawan dihapus.' });
+});
+
+/* Kelola akun admin (khusus superadmin) */
+
+app.get('/api/admin/users', requireAdmin, requireSuperadmin, async (c) => {
+  const rows = await all(c.env, 'SELECT * FROM admins ORDER BY role DESC, username ASC');
+  return c.json({ users: rows.map(publicAdmin), currentId: c.get('admin').id });
+});
+
+app.post('/api/admin/users', requireAdmin, requireSuperadmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const username = String(body?.username || '').trim().toLowerCase();
+  const name = String(body?.name || '').trim();
+  const password = String(body?.password || '');
+  const role = String(body?.role || 'admin').toLowerCase();
+
+  if (!/^[a-z0-9._-]{3,24}$/.test(username)) {
+    throw httpError(
+      400,
+      'Nama pengguna harus 3-24 karakter (huruf kecil, angka, titik, garis bawah, strip).'
+    );
+  }
+  if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+  if (password.length < 8 || password.length > 72) {
+    throw httpError(400, 'Kata sandi harus 8-72 karakter.');
+  }
+  if (!['admin', 'superadmin'].includes(role)) throw httpError(400, 'Peran tidak valid.');
+  if (await first(c.env, 'SELECT id FROM admins WHERE username = ?', username)) {
+    throw httpError(409, 'Nama pengguna sudah digunakan.');
+  }
+
+  await run(
+    c.env,
+    'INSERT INTO admins (username, name, password, role) VALUES (?, ?, ?, ?)',
+    username,
+    name,
+    await hashPassword(password),
+    role
+  );
+  const admin = await first(c.env, 'SELECT * FROM admins WHERE username = ?', username);
+  return c.json({ user: publicAdmin(admin) }, 201);
+});
+
+app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const target = await first(c.env, 'SELECT * FROM admins WHERE id = ?', id);
+  if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
+
+  const body = await c.req.json().catch(() => ({}));
+  const name = body?.name !== undefined ? String(body.name).trim() : target.name;
+  if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
+
+  const role = body?.role !== undefined ? String(body.role).toLowerCase() : target.role;
+  if (!['admin', 'superadmin'].includes(role)) throw httpError(400, 'Peran tidak valid.');
+
+  const active =
+    body?.active === undefined
+      ? target.active
+      : body.active === true || body.active === 1
+        ? 1
+        : 0;
+
+  const current = c.get('admin');
+  if (target.id === current.id && role !== 'superadmin') {
+    throw httpError(400, 'Anda tidak dapat menurunkan peran akun sendiri.');
+  }
+  if (target.id === current.id && !active) {
+    throw httpError(400, 'Anda tidak dapat menonaktifkan akun sendiri.');
+  }
+  if (
+    target.role === 'superadmin' &&
+    (role !== 'superadmin' || !active) &&
+    (await activeSuperadminCount(c.env, target.id)) === 0
+  ) {
+    throw httpError(400, 'Minimal harus ada satu akun superadmin yang aktif.');
+  }
+
+  let passwordHash = target.password;
+  if (body?.password !== undefined && String(body.password) !== '') {
+    const password = String(body.password);
+    if (password.length < 8 || password.length > 72) {
+      throw httpError(400, 'Kata sandi harus 8-72 karakter.');
+    }
+    passwordHash = await hashPassword(password);
+  }
+
+  await run(
+    c.env,
+    'UPDATE admins SET name = ?, password = ?, role = ?, active = ? WHERE id = ?',
+    name,
+    passwordHash,
+    role,
+    active,
+    id
+  );
+  const updated = await first(c.env, 'SELECT * FROM admins WHERE id = ?', id);
+  return c.json({ user: publicAdmin(updated) });
+});
+
+app.delete('/api/admin/users/:id', requireAdmin, requireSuperadmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const target = await first(c.env, 'SELECT * FROM admins WHERE id = ?', id);
+  if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
+  if (target.id === c.get('admin').id) {
+    throw httpError(400, 'Anda tidak dapat menghapus akun sendiri.');
+  }
+  if (
+    target.role === 'superadmin' &&
+    (await activeSuperadminCount(c.env, target.id)) === 0
+  ) {
+    throw httpError(400, 'Minimal harus ada satu akun superadmin yang aktif.');
+  }
+  await run(c.env, 'DELETE FROM admins WHERE id = ?', id);
+  return c.json({ ok: true, message: 'Akun admin dihapus.' });
+});
+
+app.get('/api/admin/office', requireAdmin, async (c) => {
+  const office = await getOffice(c.env);
+  const totalRow = await first(
+    c.env,
+    'SELECT COUNT(*) AS total FROM employees WHERE active = 1'
+  );
+  return c.json({
+    office: publicOffice(office),
+    employees: Number(totalRow?.total || 0),
+  });
+});
+
+app.put('/api/admin/office', requireAdmin, async (c) => {
+  const office = await getOffice(c.env);
+  const body = await c.req.json().catch(() => ({}));
+  const name = body?.name !== undefined ? String(body.name).trim() : office.name;
+  if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama kantor harus 2-80 karakter.');
+
+  const lat = parseCoordinate(body?.lat ?? office.lat, 'Latitude', -90, 90);
+  const lng = parseCoordinate(body?.lng ?? office.lng, 'Longitude', -180, 180);
+  const radius = Math.round(Number(body?.radius_m ?? office.radius_m));
+  if (!Number.isFinite(radius) || radius < 20 || radius > 5000) {
+    throw httpError(400, 'Radius harus antara 20 sampai 5000 meter.');
+  }
+  const timezone = body?.timezone !== undefined ? String(body.timezone) : office.timezone;
+  if (!isValidTimezone(timezone)) throw httpError(400, 'Zona waktu tidak valid.');
+  const workStart = parseTimeSetting(body?.work_start ?? office.work_start, 'Jam masuk');
+  const workEnd = parseTimeSetting(body?.work_end ?? office.work_end, 'Jam pulang');
+
+  await run(
+    c.env,
+    `UPDATE offices
+     SET name = ?, lat = ?, lng = ?, radius_m = ?, timezone = ?, work_start = ?, work_end = ?
+     WHERE id = ?`,
+    name,
+    lat,
+    lng,
+    radius,
+    timezone,
+    workStart,
+    workEnd,
+    office.id
+  );
+
+  return c.json({ office: publicOffice(await getOffice(c.env)) });
+});
+
+app.post('/api/admin/reset-qr', requireAdmin, async (c) => {
+  await setSetting(c.env, 'qr_secret', randomHex(32));
+  return c.json({
+    ok: true,
+    message: 'Kunci QR baru dibuat. QR lama langsung tidak berlaku.',
+  });
+});
+
+app.all('/api/*', (c) => c.json({ error: 'Endpoint tidak ditemukan.' }, 404));
+
+/* ------------------------------------------------------------------ */
+/* Foto selfie (KV)                                                    */
+/* ------------------------------------------------------------------ */
+
+app.get('/uploads/:key', async (c) => {
+  const session = await getSession(c.env, c.req.raw);
+  if (!session) return c.text('', 401);
+  const key = c.req.param('key');
+  if (session.role === 'employee' && !key.startsWith(`selfie-${session.employeeId}-`)) {
+    return c.text('', 403);
+  }
+  const object = await c.env.PHOTOS.getWithMetadata(key, 'arrayBuffer');
+  if (!object || !object.value) return c.text('', 404);
+  return new Response(object.value, {
+    headers: {
+      'Content-Type': object.metadata?.contentType || photoContentType(key),
+      'Cache-Control': 'private, max-age=604800',
+    },
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Aset statis                                                         */
+/* ------------------------------------------------------------------ */
+
+async function serveAsset(c, pathOverride) {
+  const url = new URL(c.req.url);
+  if (pathOverride) url.pathname = pathOverride;
+  const response = await c.env.ASSETS.fetch(
+    new Request(url.toString(), { method: 'GET', headers: c.req.raw.headers })
+  );
+  return response;
+}
+
+app.get('/', (c) => serveAsset(c, '/index.html'));
+app.get('/admin', (c) => serveAsset(c, '/admin.html'));
+app.get('/admin.html', (c) => serveAsset(c));
+
+app.all('*', (c) => {
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    return c.json({ error: 'Metode tidak didukung.' }, 405);
+  }
+  return serveAsset(c);
+});
+
+/* ------------------------------------------------------------------ */
+/* Penanganan error                                                    */
+/* ------------------------------------------------------------------ */
+
+app.onError((err, c) => {
+  let status = Number(err.status) || 500;
+  let message = err.message || 'Terjadi kesalahan pada server.';
+  if (status >= 500) {
+    console.error(err);
+    message = 'Terjadi kesalahan pada server.';
+    status = 500;
+  }
+  const extra = {};
+  if (err.code === 'OUT_OF_RANGE') {
+    extra.code = err.code;
+    extra.distance_m = err.distance_m;
+    extra.radius_m = err.radius_m;
+  }
+  return c.json({ error: message, ...extra }, status);
+});
+
+export default app;
