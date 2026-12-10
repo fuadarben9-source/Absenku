@@ -945,6 +945,24 @@ app.post('/api/admin/chat', requireAdmin, async (c) => {
   const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, kind, attachment, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
   return c.json({ ok: true, item: mapChat(row) }, 201);
 });
+
+app.get('/api/rtc-config', requireEmployee, (c) => {
+  const urls = String(c.env.TURN_URLS || c.env.TURN_URL || '').split(',').map(s => s.trim()).filter(Boolean);
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  if (urls.length &&  (c.env.TURN_USERNAME || c.env.TURN_USER) && (c.env.TURN_CREDENTIAL || c.env.TURN_PASS)) {
+    iceServers.push({ urls, username: c.env.TURN_USERNAME || c.env.TURN_USER, credential: c.env.TURN_CREDENTIAL || c.env.TURN_PASS });
+  }
+  return c.json({ iceServers });
+});
+
+app.get('/api/admin/rtc-config', requireAdmin, (c) => {
+  const urls = String(c.env.TURN_URLS || c.env.TURN_URL || '').split(',').map(s => s.trim()).filter(Boolean);
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  if (urls.length &&  (c.env.TURN_USERNAME || c.env.TURN_USER) && (c.env.TURN_CREDENTIAL || c.env.TURN_PASS)) {
+    iceServers.push({ urls, username: c.env.TURN_USERNAME || c.env.TURN_USER, credential: c.env.TURN_CREDENTIAL || c.env.TURN_PASS });
+  }
+  return c.json({ iceServers });
+});
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */

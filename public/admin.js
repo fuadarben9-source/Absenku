@@ -1004,6 +1004,7 @@
 
   function aRenderMessage(m){
     const wrap = document.getElementById('adminChatMessages'); if(!wrap) return;
+    if (m.kind === 'call_ice') return;
     const es = wrap.querySelector('.empty-state'); if(es) es.remove();
     if (wrap.querySelector('[data-mid="'+m.id+'"]')) return;
     const mine = m.sender_role === 'admin';
@@ -1091,9 +1092,17 @@
   }
 
   // --- Admin WebRTC signaling via chat ---
-  function aEnsurePeer(){
+  let aRtcConfigCache=null;
+  async function aGetRtcConfig(){
+    if(aRtcConfigCache) return aRtcConfigCache;
+    try{ const d = await api('/api/admin/rtc-config'); if(d && Array.isArray(d.iceServers) && d.iceServers.length){ aRtcConfigCache={iceServers:d.iceServers}; return aRtcConfigCache; } }catch{}
+    aRtcConfigCache={iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]};
+    return aRtcConfigCache;
+  }
+  async function aEnsurePeer(){
     if(aPc) return aPc;
-    aPc = new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]});
+    const cfg = await aGetRtcConfig();
+    aPc = new RTCPeerConnection(cfg);
     aRemote = new MediaStream();
     const rv=document.getElementById('adminChatRemoteVideo'); if(rv) rv.srcObject=aRemote;
     aPc.ontrack=(ev)=>{ ev.streams[0]?.getTracks().forEach(t=>aRemote.addTrack(t)); };
@@ -1104,7 +1113,8 @@
   async function aStartMedia(mode){
     aLocal = await navigator.mediaDevices.getUserMedia({audio:true, video: mode==='video'});
     const lv=document.getElementById('adminChatLocalVideo'); if(lv){ lv.srcObject=aLocal; lv.muted=true; lv.classList.toggle('hidden', mode!=='video'); }
-    aLocal.getTracks().forEach(t=>aEnsurePeer().addTrack(t,aLocal));
+    const peer = await aEnsurePeer();
+    aLocal.getTracks().forEach(t=>peer.addTrack(t,aLocal));
   }
   function aSetCallStatus(t){ const n=document.getElementById('adminChatCallStatus'); if(n) n.textContent=t; }
   function aShowCallUI(show){ const n=document.getElementById('adminChatCallArea'); if(n) n.classList.toggle('hidden', !show); }
@@ -1115,7 +1125,7 @@
       aShowCallUI(true); aSetCallStatus('Memanggil karyawan...'); document.getElementById('adminChatCallAccept')?.classList.add('hidden');
       document.getElementById('adminChatCallName').textContent='Karyawan';
       await aStartMedia(mode);
-      const offer = await aEnsurePeer().createOffer(); await aPc.setLocalDescription(offer);
+      const peer = await aEnsurePeer(); const offer = await peer.createOffer(); await peer.setLocalDescription(offer);
       await api('/api/admin/chat',{method:'POST', body:{kind:'call_offer', body: mode==='video'?'[Video call]':'[Panggilan suara]', attachment: JSON.stringify({callId:aCall.id, mode, sdp:offer})}});
       loadAdminChat({append:true});
     }catch(e){ console.error(e); alert('Gagal memulai panggilan. Izinkan mikrofon/kamera.'); aEndCall(false); }
@@ -1126,9 +1136,10 @@
       document.getElementById('adminChatCallAccept')?.classList.add('hidden');
       aSetCallStatus('Menghubungkan...');
       await aStartMedia(aCall.mode);
-      await aEnsurePeer().setRemoteDescription(new RTCSessionDescription(aCall.offer));
-      for(const ice of aPendingIce){ try{ await aPc.addIceCandidate(new RTCIceCandidate(ice)); }catch{} } aPendingIce=[];
-      const answer = await aPc.createAnswer(); await aPc.setLocalDescription(answer);
+      const peer = await aEnsurePeer();
+      await peer.setRemoteDescription(new RTCSessionDescription(aCall.offer));
+      for(const ice of aPendingIce){ try{ await peer.addIceCandidate(new RTCIceCandidate(ice)); }catch{} } aPendingIce=[];
+      const answer = await peer.createAnswer(); await peer.setLocalDescription(answer);
       await api('/api/admin/chat',{method:'POST', body:{kind:'call_answer', body:'[Jawab]', attachment: JSON.stringify({callId:aCall.id, sdp:answer})}});
       loadAdminChat({append:true});
     }catch(e){ console.error(e); alert('Gagal menerima panggilan.'); aEndCall(true); }
@@ -1210,13 +1221,12 @@
       set('badgeLeaves', (l.items||[]).length);
       set('badgeOvertime', (o.items||[]).length);
       set('badgeTrips', (t.items||[]).length);
-      // chat badge: new employee messages since seen
-      const seen = window.__chatSeenId || 0;
+      // chat badge: new employee messages since seen (ignore signaling)
       const msgs = (c.items||[]);
       const last = msgs.length ? msgs[msgs.length-1].id : 0;
       if (!window.__chatSeenIdInit) { window.__chatSeenId = last; window.__chatSeenIdInit = true; }
       if (state.tab !== 'chat') {
-        const n = msgs.filter(m => m.sender_role === 'employee' && m.id > (window.__chatSeenId||0)).length;
+        const n = msgs.filter(m => m.sender_role === 'employee' && m.kind !== 'image' ? true : true).filter(m => m.sender_role === 'employee' && !(String(m.kind||'').startsWith('call_')) && m.id > (window.__chatSeenId||0)).length;
         set('badgeChat', n);
       } else {
         window.__chatSeenId = last;

@@ -847,6 +847,24 @@ app.post('/api/admin/chat', requireAdmin, (req, res, next) => {
     res.status(201).json({ ok: true, item: mapChat(row) });
   } catch (err) { next(err); }
 });
+
+app.get('/api/rtc-config', requireEmployee, (req, res) => {
+  const urls = String(process.env.TURN_URLS || process.env.TURN_URL || '').split(',').map(s => s.trim()).filter(Boolean);
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  if (urls.length &&  (process.env.TURN_USERNAME || process.env.TURN_USER) && (process.env.TURN_CREDENTIAL || process.env.TURN_PASS)) {
+    iceServers.push({ urls, username: process.env.TURN_USERNAME || process.env.TURN_USER, credential: process.env.TURN_CREDENTIAL || process.env.TURN_PASS });
+  }
+  res.json({ iceServers });
+});
+
+app.get('/api/admin/rtc-config', requireAdmin, (req, res) => {
+  const urls = String(process.env.TURN_URLS || process.env.TURN_URL || '').split(',').map(s => s.trim()).filter(Boolean);
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+  if (urls.length &&  (process.env.TURN_USERNAME || process.env.TURN_USER) && (process.env.TURN_CREDENTIAL || process.env.TURN_PASS)) {
+    iceServers.push({ urls, username: process.env.TURN_USERNAME || process.env.TURN_USER, credential: process.env.TURN_CREDENTIAL || process.env.TURN_PASS });
+  }
+  res.json({ iceServers });
+});
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */

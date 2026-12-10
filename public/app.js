@@ -233,6 +233,8 @@
     els.loginBtn.textContent = 'Masuk';
     if (state.clockTimer) clearInterval(state.clockTimer);
     stopChatPolling();
+    stopChatBackgroundPoll();
+    endCallLocal(false);
     setChatOpen(false);
     chatLastId = 0; chatUnread = 0; renderChatBadge();
   }
@@ -1185,8 +1187,12 @@
     if (chatOpen) {
       chatUnread = 0;
       renderChatBadge();
+      window.__chatNeedsReload = false;
+      chatLastId = 0; // full reload for simplicity/correctness
       loadChat({ append: false }).then(() => startChatPolling());
       setTimeout(() => chatInput && chatInput.focus(), 120);
+    } else {
+      stopChatPolling();
     }
   }
 
@@ -1197,34 +1203,6 @@
   }
 
   function scrollChatBottom() { if (chatMessagesEl) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight; }
-
-  function renderMessage(m, { scroll = false } = {}) {
-    if (!chatMessagesEl) return;
-    const mine = m.sender_role === 'employee';
-    const wrap = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin' : 'is-employee') + (mine ? ' is-mine' : ''));
-    const meta = el('div', 'chat-meta');
-    meta.append(el('strong', null, m.sender_role === 'admin' ? (m.sender_name || 'Admin') : (m.sender_name || 'Karyawan')));
-    const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
-    meta.append(el('span', null, time));
-    const bubble = el('div', 'chat-bubble');
-    if (m.kind === 'image' && m.attachment) {
-      if (m.body && m.body !== '[Gambar]') bubble.append(el('div', 'chat-text', m.body));
-      const img = document.createElement('img');
-      img.src = m.attachment;
-      img.alt = 'Gambar';
-      img.className = 'chat-image';
-      img.loading = 'lazy';
-      img.addEventListener('click', () => window.open(m.attachment, '_blank'));
-      bubble.append(img);
-    } else if (isSignal(m.kind)) {
-      bubble.append(el('span', 'chat-call-log', callLogText(m)));
-    } else {
-      bubble.append(el('span', null, m.body || ''));
-    }
-    wrap.append(meta, bubble);
-    chatMessagesEl.append(wrap);
-    if (scroll) scrollChatBottom();
-  }
 
   function callLogText(m) {
     const mine = m.sender_role === 'employee';
@@ -1237,21 +1215,6 @@
   }
 
   function safeJson(v) { try { return JSON.parse(v || ''); } catch { return null; } }
-
-  function renderChat(items, { append = false } = {}) {
-    if (!chatMessagesEl) return;
-    if (!append) chatMessagesEl.replaceChildren();
-    if (!append && (!items || !items.length)) {
-      chatMessagesEl.replaceChildren(el('p', 'empty-state', 'Belum ada pesan. Mulai percakapan dengan admin.'));
-      return;
-    }
-    for (const m of items || []) {
-      if (m.id > chatLastId) chatLastId = m.id;
-      if (isSignal(m.kind)) handleSignal(m);
-      renderMessage(m);
-    }
-    scrollChatBottom();
-  }
 
   function handleIncomingItems(items, { initial = false } = {}) {
     if (!items || !items.length) return;
@@ -1267,9 +1230,9 @@
     for (const m of items) {
       if (m.id > chatLastId) chatLastId = m.id;
       if (isSignal(m.kind)) handleSignal(m);
-      // render visible messages (including call logs)
-      // avoid duplicates
-      if (chatMessagesEl && !chatMessagesEl.querySelector(`[data-mid="${m.id}"]`)) {
+      // render visible messages (skip ICE spam)
+      const hideMsg = m.kind === 'call_ice';
+      if (!hideMsg && chatMessagesEl && !chatMessagesEl.querySelector(`[data-mid="${m.id}"]`)) {
         // ensure empty state removed
         const es = chatMessagesEl.querySelector('.empty-state');
         if (es) es.remove();
@@ -1285,7 +1248,7 @@
           if (m.body && m.body !== '[Gambar]') bubble.append(el('div', 'chat-text', m.body));
           const img = document.createElement('img');
           img.src = m.attachment; img.alt = 'Gambar'; img.className = 'chat-image'; img.loading = 'lazy';
-          img.addEventListener('click', () => window.open(m.attachment, '_blank'));
+          img.addEventListener('click', () => { try { window.open(m.attachment, '_blank'); } catch {} });
           bubble.append(img);
         } else if (isSignal(m.kind)) {
           bubble.append(el('span', 'chat-call-log', callLogText(m)));
@@ -1384,9 +1347,24 @@
   }
 
   // --- WebRTC (polling signaling via chat messages) ---
-  function ensurePeer() {
+  let rtcConfigCache = null;
+  async function getRtcConfig() {
+    if (rtcConfigCache) return rtcConfigCache;
+    try {
+      const data = await api('/api/rtc-config');
+      if (data && Array.isArray(data.iceServers) && data.iceServers.length) {
+        rtcConfigCache = { iceServers: data.iceServers };
+        return rtcConfigCache;
+      }
+    } catch {}
+    rtcConfigCache = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] };
+    return rtcConfigCache;
+  }
+
+  async function ensurePeer() {
     if (pc) return pc;
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
+    const cfg = await getRtcConfig();
+    pc = new RTCPeerConnection(cfg);
     remoteStream = new MediaStream();
     if (chatRemoteVideo) chatRemoteVideo.srcObject = remoteStream;
     pc.ontrack = (ev) => { ev.streams[0]?.getTracks().forEach((t) => remoteStream.addTrack(t)); };
@@ -1406,7 +1384,8 @@
   async function startLocalMedia(mode) {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
     if (chatLocalVideo) { chatLocalVideo.srcObject = localStream; chatLocalVideo.muted = true; }
-    localStream.getTracks().forEach((t) => ensurePeer().addTrack(t, localStream));
+    const peer = await ensurePeer();
+    localStream.getTracks().forEach((t) => peer.addTrack(t, localStream));
     if (chatLocalVideo) chatLocalVideo.classList.toggle('hidden', mode !== 'video');
   }
 
@@ -1424,8 +1403,9 @@
       if (chatCallAccept) chatCallAccept.classList.add('hidden');
       if (chatCallPlaceholder) chatCallPlaceholder.classList.remove('hidden');
       await startLocalMedia(mode);
-      const offer = await ensurePeer().createOffer();
-      await pc.setLocalDescription(offer);
+      const peer = await ensurePeer();
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
       await api('/api/chat', { method: 'POST', body: { kind: 'call_offer', body: mode === 'video' ? '[Video call]' : '[Panggilan suara]', attachment: JSON.stringify({ callId: currentCall.id, mode, sdp: offer }) } });
       loadChat({ append: true });
     } catch (err) {
@@ -1442,11 +1422,12 @@
       setCallStatus('Menghubungkan...');
       await startLocalMedia(currentCall.mode);
       const offer = currentCall.offer;
-      await ensurePeer().setRemoteDescription(new RTCSessionDescription(offer));
-      for (const ice of pendingIce) { try { await pc.addIceCandidate(new RTCIceCandidate(ice)); } catch {} }
+      const peer = await ensurePeer();
+      await peer.setRemoteDescription(new RTCSessionDescription(offer));
+      for (const ice of pendingIce) { try { await peer.addIceCandidate(new RTCIceCandidate(ice)); } catch {} }
       pendingIce = [];
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
       await api('/api/chat', { method: 'POST', body: { kind: 'call_answer', body: '[Jawab]', attachment: JSON.stringify({ callId: currentCall.id, sdp: answer }) } });
       loadChat({ append: true });
     } catch (err) {
@@ -1550,46 +1531,29 @@
   function stopChatPolling() { if (chatTimer) { clearInterval(chatTimer); chatTimer = null; } }
 
   // Poll in background for badge when app visible but chat closed
+  let chatBgTimer = null;
   function startChatBackgroundPoll() {
-    setInterval(() => {
+    if (chatBgTimer) return;
+    chatBgTimer = setInterval(() => {
       if (!state.employee) return;
       if (chatVisible()) return; // foreground poll handles it
-      // lightweight poll
       const qs = chatLastId ? ('?since_id=' + encodeURIComponent(chatLastId)) : '';
       api('/api/chat' + qs).then((data) => {
         const items = Array.isArray(data.items) ? data.items : [];
         if (!items.length) return;
-        // process signals even when closed
         for (const m of items) {
           if (m.id > chatLastId) chatLastId = m.id;
           if (isSignal(m.kind)) handleSignal(m);
-          else if (m.sender_role === 'admin') { chatUnread += 1; }
+          else if (m.sender_role === 'admin' && !isSignal(m.kind)) { chatUnread += 1; }
         }
-        // don't render messages while closed except keep lastId; they'll render on open
-        // but we need to reset lastId so open reloads fully
-        // simpler: mark that refresh needed
         renderChatBadge();
-        // force full reload on next open
         window.__chatNeedsReload = true;
       }).catch(() => {});
     }, 6000);
   }
-  // adjust setChatOpen to honor reload flag
-  const _setChatOpen = setChatOpen;
-  setChatOpen = function(open) {
-    chatOpen = !!open;
-    if (chatPanel) { chatPanel.classList.toggle('hidden', !chatOpen); chatPanel.setAttribute('aria-hidden', String(!chatOpen)); }
-    if (chatFab) { chatFab.classList.toggle('is-open', chatOpen); chatFab.setAttribute('aria-expanded', String(chatOpen)); }
-    if (chatOpen) {
-      chatUnread = 0; renderChatBadge();
-      window.__chatNeedsReload = false;
-      chatLastId = 0; // full reload to be safe/simple
-      loadChat({ append: false }).then(() => startChatPolling());
-      setTimeout(() => chatInput && chatInput.focus(), 120);
-    } else {
-      stopChatPolling();
-    }
-  };
+  function stopChatBackgroundPoll() { if (chatBgTimer) { clearInterval(chatBgTimer); chatBgTimer = null; } }
+
+
 
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
