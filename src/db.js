@@ -155,6 +155,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages (created_at DESC, id DESC);
 `);
 
+  // Migrasi kolom chat (aman jika sudah ada)
+  for (const col of [
+    "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
+    "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''",
+  ]) {
+    try { db.exec(col); } catch (e) { /* kolom sudah ada */ }
+  }
+
 const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
 const setSettingStmt = db.prepare(
   'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'

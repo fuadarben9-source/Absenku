@@ -321,14 +321,44 @@
         <h2>Chat internal</h2>
         <p>Komunikasi langsung dengan karyawan. Pesan terlihat oleh semua admin.</p>
       </div>
-      <button id="refreshChat" class="btn btn-secondary btn-sm">Muat ulang</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button id="adminChatCallAudio" class="btn btn-secondary btn-sm" type="button">Telepon</button>
+        <button id="adminChatCallVideo" class="btn btn-secondary btn-sm" type="button">Video Call</button>
+        <button id="refreshChat" class="btn btn-secondary btn-sm" type="button">Muat ulang</button>
+      </div>
     </div>
 
     <div class="card chat-card chat-card-admin">
+      <div id="adminChatCallArea" class="chat-call hidden" aria-live="polite">
+        <div class="chat-call-media">
+          <video id="adminChatRemoteVideo" class="chat-remote-video" autoplay playsinline></video>
+          <video id="adminChatLocalVideo" class="chat-local-video hidden" autoplay playsinline muted></video>
+          <div class="chat-call-placeholder">
+            <div class="chat-call-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+            </div>
+            <strong id="adminChatCallName">Karyawan</strong>
+            <span id="adminChatCallStatus">Menghubungkan...</span>
+          </div>
+        </div>
+        <div class="chat-call-controls">
+          <button type="button" class="btn chat-call-btn" id="adminChatCallAccept">Terima</button>
+          <button type="button" class="btn chat-call-btn danger" id="adminChatCallHangup">Tutup</button>
+        </div>
+      </div>
+
       <div class="chat-messages" id="adminChatMessages">
         <p class="empty-state">Memuat pesan...</p>
       </div>
+
+      <div id="adminChatImagePreview" class="chat-image-preview hidden">
+        <img id="adminChatImagePreviewImg" alt="Pratinjau gambar">
+        <button type="button" class="icon-btn" id="adminChatImageCancel" aria-label="Batal gambar" style="width:32px;height:32px;border:1px solid #e2e8f0;background:#fff;border-radius:8px;cursor:pointer;">?</button>
+      </div>
+
       <form id="adminChatForm" class="chat-form">
+        <input id="adminChatImageInput" type="file" accept="image/*" class="hidden">
+        <button type="button" class="btn btn-secondary" id="adminChatAttachBtn" style="height:44px;padding:0 14px;">Gambar</button>
         <input id="adminChatInput" type="text" maxlength="1000" placeholder="Tulis balasan untuk karyawan..." autocomplete="off">
         <button type="submit" class="btn btn-primary" id="adminChatSend">Kirim</button>
       </form>

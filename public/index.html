@@ -135,10 +135,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><path d="M8 13h8M8 17h5"/></svg>
       <span>Slip Gaji</span>
     </button>
-    <button type="button" class="app-menu-item" data-menu="chat">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      <span>Chat</span>
-    </button>
+
   </nav>
 
   <!-- ===================== PAGE: ABSENSI ===================== -->
@@ -367,36 +364,76 @@
   </div>
 
 
-  <!-- ===================== PAGE: CHAT INTERNAL ===================== -->
-  <div class="app-page hidden" data-page="chat">
-    <section class="page-hero">
-      <div class="page-hero-copy">
-        <p class="eyebrow">Komunikasi</p>
-        <h1 class="page-title">Chat Internal</h1>
-        <p class="page-subtitle">Kirim pesan langsung ke admin. Gunakan untuk pertanyaan atau konfirmasi kehadiran/layanan.</p>
-      </div>
-      <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
-    </section>
+  <!-- Floating Chat -->
+  <button type="button" class="chat-fab" id="chatFab" aria-label="Buka chat" aria-expanded="false" title="Chat internal">
+    <svg class="chat-fab-icon chat-fab-icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    <svg class="chat-fab-icon chat-fab-icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    <span class="chat-fab-badge hidden" id="chatFabBadge"></span>
+  </button>
 
-    <section class="card chat-card">
-      <div class="card-head">
+  <section class="chat-panel hidden" id="chatPanel" aria-label="Chat internal" aria-hidden="true">
+    <header class="chat-panel-head">
+      <div class="chat-panel-title">
+        <span class="chat-panel-dot" aria-hidden="true"></span>
         <div>
-          <h3>Ruang obrolan</h3>
-          <p class="muted small">Pesan Anda dapat dilihat oleh admin.</p>
+          <strong>Chat Internal</strong>
+          <span id="chatPanelSub">Hubungi admin</span>
         </div>
-        <span class="badge badge-neutral" id="chatStatus">Tersambung</span>
       </div>
-      <div id="chatMessages" class="chat-messages">
-        <p class="empty-state">Memuat pesan...</p>
+      <div class="chat-panel-actions">
+        <button type="button" class="icon-btn chat-action-btn" id="chatCallAudio" aria-label="Telepon suara" title="Telepon suara">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.15 12.81 19.79 19.79 0 0 1 1.11 4.14 2 2 0 0 1 3.09 2h3a2 2 0 0 1 2 1.72c.13 1 .37 1.98.72 2.92a2 2 0 0 1-.45 2.11L7.09 10a16 16 0 0 0 6.91 6.91l1.27-1.27a2 2 0 0 1 2.11-.45c.94.35 1.92.59 2.92.72A2 2 0 0 1 22 16.92Z"/></svg>
+        </button>
+        <button type="button" class="icon-btn chat-action-btn" id="chatCallVideo" aria-label="Video call" title="Video call">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>
+        </button>
+        <button type="button" class="icon-btn chat-panel-close" id="chatPanelClose" aria-label="Tutup chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
       </div>
-      <form id="chatForm" class="chat-form">
-        <input id="chatInput" type="text" maxlength="1000" placeholder="Tulis pesan..." autocomplete="off">
-        <button type="submit" class="btn btn-primary" id="chatSend">Kirim</button>
-      </form>
-    </section>
-  </div>
+    </header>
+
+    <div id="chatCallArea" class="chat-call hidden" aria-live="polite">
+      <div class="chat-call-media">
+        <video id="chatRemoteVideo" class="chat-remote-video" autoplay playsinline></video>
+        <video id="chatLocalVideo" class="chat-local-video" autoplay playsinline muted></video>
+        <div class="chat-call-placeholder" id="chatCallPlaceholder">
+          <div class="chat-call-avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+          </div>
+          <strong id="chatCallName">Admin</strong>
+          <span id="chatCallStatus">Menghubungkan...</span>
+        </div>
+      </div>
+      <div class="chat-call-controls">
+        <button type="button" class="btn chat-call-btn" id="chatCallAccept">Terima</button>
+        <button type="button" class="btn chat-call-btn danger" id="chatCallHangup">Tutup</button>
+      </div>
+    </div>
+
+    <div id="chatMessages" class="chat-messages">
+      <p class="empty-state">Belum ada pesan. Mulai percakapan dengan admin.</p>
+    </div>
+
+    <div id="chatImagePreview" class="chat-image-preview hidden">
+      <img id="chatImagePreviewImg" alt="Pratinjau gambar">
+      <button type="button" class="icon-btn" id="chatImageCancel" aria-label="Batal gambar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+
+    <form id="chatForm" class="chat-form">
+      <input id="chatImageInput" type="file" accept="image/*" class="hidden">
+      <button type="button" class="icon-btn chat-attach-btn" id="chatAttachBtn" aria-label="Kirim gambar" title="Kirim gambar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="9.5" r="1"/><path d="m21 15-4.5-4.5L6 21"/></svg>
+      </button>
+      <input id="chatInput" type="text" maxlength="1000" placeholder="Tulis pesan..." autocomplete="off">
+      <button type="submit" class="btn btn-primary chat-send-btn" id="chatSend" aria-label="Kirim">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>
+      </button>
+    </form>
+  </section>
   <footer class="app-footer">AbsenKu &middot; Data absensi tersimpan aman di server.</footer>
-</main>  <footer class="app-footer">AbsenKu · Data absensi tersimpan di server kantor.</footer>
 </main>
 
 <!-- ============================ MODAL ============================ -->

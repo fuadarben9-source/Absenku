@@ -232,6 +232,9 @@
     els.loginBtn.disabled = false;
     els.loginBtn.textContent = 'Masuk';
     if (state.clockTimer) clearInterval(state.clockTimer);
+    stopChatPolling();
+    setChatOpen(false);
+    chatLastId = 0; chatUnread = 0; renderChatBadge();
   }
 
   function showApp() {
@@ -1128,13 +1131,112 @@
     return wrap;
   }
 
-  /* ------------------------------ Chat internal ----------------------------- */
+  /* ------------------------------ Chat internal (floating + media + call) ----------------------------- */
   const chatMessagesEl = document.getElementById('chatMessages');
   const chatForm = document.getElementById('chatForm');
   const chatInput = document.getElementById('chatInput');
   const chatSend = document.getElementById('chatSend');
+  const chatFab = document.getElementById('chatFab');
+  const chatPanel = document.getElementById('chatPanel');
+  const chatPanelClose = document.getElementById('chatPanelClose');
+  const chatFabBadge = document.getElementById('chatFabBadge');
+  const chatAttachBtn = document.getElementById('chatAttachBtn');
+  const chatImageInput = document.getElementById('chatImageInput');
+  const chatImagePreview = document.getElementById('chatImagePreview');
+  const chatImagePreviewImg = document.getElementById('chatImagePreviewImg');
+  const chatImageCancel = document.getElementById('chatImageCancel');
+  const chatCallAudioBtn = document.getElementById('chatCallAudio');
+  const chatCallVideoBtn = document.getElementById('chatCallVideo');
+  const chatCallArea = document.getElementById('chatCallArea');
+  const chatRemoteVideo = document.getElementById('chatRemoteVideo');
+  const chatLocalVideo = document.getElementById('chatLocalVideo');
+  const chatCallStatus = document.getElementById('chatCallStatus');
+  const chatCallName = document.getElementById('chatCallName');
+  const chatCallAccept = document.getElementById('chatCallAccept');
+  const chatCallHangup = document.getElementById('chatCallHangup');
+  const chatCallPlaceholder = document.getElementById('chatCallPlaceholder');
   let chatLastId = 0;
   let chatTimer = null;
+  let chatOpen = false;
+  let chatUnread = 0;
+  let pendingImageData = '';
+
+  // --- signaling/call state ---
+  let pc = null;
+  let localStream = null;
+  let remoteStream = null;
+  let currentCall = null; // { id, mode, incoming, from }
+  let pendingIce = [];
+  const seenSignalIds = new Set();
+
+  function isSignal(kind) { return typeof kind === 'string' && kind.startsWith('call_'); }
+  function chatVisible() { return chatOpen && !els.appView.classList.contains('hidden'); }
+
+  function setChatOpen(open) {
+    chatOpen = !!open;
+    if (chatPanel) {
+      chatPanel.classList.toggle('hidden', !chatOpen);
+      chatPanel.setAttribute('aria-hidden', String(!chatOpen));
+    }
+    if (chatFab) {
+      chatFab.classList.toggle('is-open', chatOpen);
+      chatFab.setAttribute('aria-expanded', String(chatOpen));
+    }
+    if (chatOpen) {
+      chatUnread = 0;
+      renderChatBadge();
+      loadChat({ append: false }).then(() => startChatPolling());
+      setTimeout(() => chatInput && chatInput.focus(), 120);
+    }
+  }
+
+  function renderChatBadge() {
+    if (!chatFabBadge) return;
+    chatFabBadge.textContent = chatUnread > 9 ? '9+' : String(chatUnread);
+    chatFabBadge.classList.toggle('hidden', chatUnread <= 0);
+  }
+
+  function scrollChatBottom() { if (chatMessagesEl) chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight; }
+
+  function renderMessage(m, { scroll = false } = {}) {
+    if (!chatMessagesEl) return;
+    const mine = m.sender_role === 'employee';
+    const wrap = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin' : 'is-employee') + (mine ? ' is-mine' : ''));
+    const meta = el('div', 'chat-meta');
+    meta.append(el('strong', null, m.sender_role === 'admin' ? (m.sender_name || 'Admin') : (m.sender_name || 'Karyawan')));
+    const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
+    meta.append(el('span', null, time));
+    const bubble = el('div', 'chat-bubble');
+    if (m.kind === 'image' && m.attachment) {
+      if (m.body && m.body !== '[Gambar]') bubble.append(el('div', 'chat-text', m.body));
+      const img = document.createElement('img');
+      img.src = m.attachment;
+      img.alt = 'Gambar';
+      img.className = 'chat-image';
+      img.loading = 'lazy';
+      img.addEventListener('click', () => window.open(m.attachment, '_blank'));
+      bubble.append(img);
+    } else if (isSignal(m.kind)) {
+      bubble.append(el('span', 'chat-call-log', callLogText(m)));
+    } else {
+      bubble.append(el('span', null, m.body || ''));
+    }
+    wrap.append(meta, bubble);
+    chatMessagesEl.append(wrap);
+    if (scroll) scrollChatBottom();
+  }
+
+  function callLogText(m) {
+    const mine = m.sender_role === 'employee';
+    const mode = (safeJson(m.attachment)?.mode === 'video') ? 'Video call' : 'Panggilan suara';
+    if (m.kind === 'call_offer') return mine ? `?? ${mode} dimulai` : `?? ${mode} masuk`;
+    if (m.kind === 'call_answer') return '? Panggilan tersambung';
+    if (m.kind === 'call_reject') return '? Panggilan ditolak';
+    if (m.kind === 'call_end') return '?? Panggilan berakhir';
+    return '?? Panggilan';
+  }
+
+  function safeJson(v) { try { return JSON.parse(v || ''); } catch { return null; } }
 
   function renderChat(items, { append = false } = {}) {
     if (!chatMessagesEl) return;
@@ -1145,17 +1247,62 @@
     }
     for (const m of items || []) {
       if (m.id > chatLastId) chatLastId = m.id;
-      const mine = m.sender_role === 'employee' && state.employee && m.sender_name === state.employee.name;
-      const wrap = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin' : 'is-employee') + (mine ? ' is-mine' : ''));
-      const meta = el('div', 'chat-meta');
-      meta.append(el('strong', null, m.sender_role === 'admin' ? (m.sender_name || 'Admin') : (m.sender_name || 'Karyawan')));
-      const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
-      meta.append(el('span', null, time));
-      const bubble = el('div', 'chat-bubble', m.body || '');
-      wrap.append(meta, bubble);
-      chatMessagesEl.append(wrap);
+      if (isSignal(m.kind)) handleSignal(m);
+      renderMessage(m);
     }
-    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+    scrollChatBottom();
+  }
+
+  function handleIncomingItems(items, { initial = false } = {}) {
+    if (!items || !items.length) return;
+    let added = 0;
+    const wasNearBottom = chatMessagesEl ? (chatMessagesEl.scrollHeight - chatMessagesEl.scrollTop - chatMessagesEl.clientHeight < 80) : true;
+    // remove empty state if present
+    const empty = chatMessagesEl && chatMessagesEl.querySelector('.empty-state');
+    if (empty && items.some((m) => !isSignal(m.kind) || true)) empty.remove();
+    // if first paint of real messages, clear "memuat"
+    if (chatMessagesEl && chatMessagesEl.children.length === 1 && chatMessagesEl.querySelector('.empty-state') && items.length) {
+      chatMessagesEl.replaceChildren();
+    }
+    for (const m of items) {
+      if (m.id > chatLastId) chatLastId = m.id;
+      if (isSignal(m.kind)) handleSignal(m);
+      // render visible messages (including call logs)
+      // avoid duplicates
+      if (chatMessagesEl && !chatMessagesEl.querySelector(`[data-mid="${m.id}"]`)) {
+        // ensure empty state removed
+        const es = chatMessagesEl.querySelector('.empty-state');
+        if (es) es.remove();
+        const mine = m.sender_role === 'employee';
+        const wrap = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin' : 'is-employee') + (mine ? ' is-mine' : ''));
+        wrap.dataset.mid = String(m.id);
+        const meta = el('div', 'chat-meta');
+        meta.append(el('strong', null, m.sender_role === 'admin' ? (m.sender_name || 'Admin') : (m.sender_name || 'Karyawan')));
+        const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
+        meta.append(el('span', null, time));
+        const bubble = el('div', 'chat-bubble');
+        if (m.kind === 'image' && m.attachment) {
+          if (m.body && m.body !== '[Gambar]') bubble.append(el('div', 'chat-text', m.body));
+          const img = document.createElement('img');
+          img.src = m.attachment; img.alt = 'Gambar'; img.className = 'chat-image'; img.loading = 'lazy';
+          img.addEventListener('click', () => window.open(m.attachment, '_blank'));
+          bubble.append(img);
+        } else if (isSignal(m.kind)) {
+          bubble.append(el('span', 'chat-call-log', callLogText(m)));
+        } else {
+          bubble.append(el('span', null, m.body || ''));
+        }
+        wrap.append(meta, bubble);
+        chatMessagesEl.append(wrap);
+        added++;
+      }
+    }
+    if (added && (wasNearBottom || initial)) scrollChatBottom();
+    if (added && !chatVisible() && !initial) {
+      // count only messages from admin
+      const fromAdmin = items.filter((m) => m.sender_role === 'admin' && !isSignal(m.kind));
+      if (fromAdmin.length) { chatUnread += fromAdmin.length; renderChatBadge(); }
+    }
   }
 
   async function loadChat({ append = false } = {}) {
@@ -1164,21 +1311,29 @@
       const qs = append && chatLastId ? ('?since_id=' + encodeURIComponent(chatLastId)) : '';
       const data = await api('/api/chat' + qs);
       const items = Array.isArray(data.items) ? data.items : [];
-      if (append) { if (items.length) renderChat(items, { append: true }); }
-      else { chatLastId = 0; renderChat(items, { append: false }); }
+      if (!append) {
+        chatLastId = 0;
+        chatMessagesEl.replaceChildren();
+        if (!items.length) {
+          chatMessagesEl.replaceChildren(el('p', 'empty-state', 'Belum ada pesan. Mulai percakapan dengan admin.'));
+          return;
+        }
+        handleIncomingItems(items, { initial: true });
+      } else {
+        handleIncomingItems(items, { initial: false });
+      }
     } catch (err) {
       if (err.status === 401) { showLogin(); return; }
       if (!append) chatMessagesEl.replaceChildren(el('p', 'empty-state', err.message));
     }
   }
 
-  async function sendChat(body) {
-    const text = String(body || '').trim();
-    if (!text) return;
+  async function sendChatPayload(payload) {
     if (chatSend) chatSend.disabled = true;
     try {
-      await api('/api/chat', { method: 'POST', body: { body: text } });
-      if (chatInput) chatInput.value = '';
+      await api('/api/chat', { method: 'POST', body: payload });
+      if (payload.kind === 'text' || !payload.kind) { if (chatInput) chatInput.value = ''; }
+      if (payload.kind === 'image') clearPendingImage();
       await loadChat({ append: true });
     } catch (err) {
       if (err.status === 401) { showLogin(); return; }
@@ -1189,19 +1344,252 @@
     }
   }
 
-  if (chatForm) {
-    chatForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      sendChat(chatInput ? chatInput.value : '');
-    });
+  async function sendChat(body) {
+    const text = String(body || '').trim();
+    if (pendingImageData) {
+      await sendChatPayload({ kind: 'image', body: text || '[Gambar]', attachment: pendingImageData });
+      return;
+    }
+    if (!text) return;
+    await sendChatPayload({ kind: 'text', body: text });
   }
+
+  function clearPendingImage() {
+    pendingImageData = '';
+    if (chatImageInput) chatImageInput.value = '';
+    if (chatImagePreview) chatImagePreview.classList.add('hidden');
+    if (chatImagePreviewImg) chatImagePreviewImg.src = '';
+  }
+
+  function handleImagePick(file) {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { toast('File harus berupa gambar.', 'error'); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 1280;
+        let w = img.width, h = img.height;
+        if (w > max || h > max) { const s = max / Math.max(w, h); w = Math.round(w*s); h = Math.round(h*s); }
+        const c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        pendingImageData = c.toDataURL('image/jpeg', 0.78);
+        if (chatImagePreviewImg) chatImagePreviewImg.src = pendingImageData;
+        if (chatImagePreview) chatImagePreview.classList.remove('hidden');
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  // --- WebRTC (polling signaling via chat messages) ---
+  function ensurePeer() {
+    if (pc) return pc;
+    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
+    remoteStream = new MediaStream();
+    if (chatRemoteVideo) chatRemoteVideo.srcObject = remoteStream;
+    pc.ontrack = (ev) => { ev.streams[0]?.getTracks().forEach((t) => remoteStream.addTrack(t)); };
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && currentCall) {
+        api('/api/chat', { method: 'POST', body: { kind: 'call_ice', body: '[ice]', attachment: JSON.stringify({ callId: currentCall.id, candidate: ev.candidate }) } }).catch(() => {});
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (!pc) return;
+      if (pc.connectionState === 'connected') setCallStatus('Tersambung');
+      if (['disconnected','failed','closed'].includes(pc.connectionState)) endCallLocal(false);
+    };
+    return pc;
+  }
+
+  async function startLocalMedia(mode) {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' });
+    if (chatLocalVideo) { chatLocalVideo.srcObject = localStream; chatLocalVideo.muted = true; }
+    localStream.getTracks().forEach((t) => ensurePeer().addTrack(t, localStream));
+    if (chatLocalVideo) chatLocalVideo.classList.toggle('hidden', mode !== 'video');
+  }
+
+  function setCallStatus(text) { if (chatCallStatus) chatCallStatus.textContent = text; }
+  function showCallUI(show) { if (chatCallArea) chatCallArea.classList.toggle('hidden', !show); }
+  function isVideoCall() { return currentCall?.mode === 'video'; }
+
+  async function startCall(mode) {
+    if (currentCall) { toast('Panggilan sedang berlangsung.', 'error'); return; }
+    try {
+      currentCall = { id: 'c' + Date.now() + Math.random().toString(16).slice(2), mode, incoming: false, from: 'self' };
+      showCallUI(true);
+      setCallStatus('Memanggil admin...');
+      if (chatCallName) chatCallName.textContent = 'Admin';
+      if (chatCallAccept) chatCallAccept.classList.add('hidden');
+      if (chatCallPlaceholder) chatCallPlaceholder.classList.remove('hidden');
+      await startLocalMedia(mode);
+      const offer = await ensurePeer().createOffer();
+      await pc.setLocalDescription(offer);
+      await api('/api/chat', { method: 'POST', body: { kind: 'call_offer', body: mode === 'video' ? '[Video call]' : '[Panggilan suara]', attachment: JSON.stringify({ callId: currentCall.id, mode, sdp: offer }) } });
+      loadChat({ append: true });
+    } catch (err) {
+      console.error(err);
+      toast('Gagal memulai panggilan. Izinkan akses mikrofon/kamera.', 'error');
+      endCallLocal(false);
+    }
+  }
+
+  async function acceptIncomingCall() {
+    if (!currentCall || !currentCall.incoming) return;
+    try {
+      if (chatCallAccept) chatCallAccept.classList.add('hidden');
+      setCallStatus('Menghubungkan...');
+      await startLocalMedia(currentCall.mode);
+      const offer = currentCall.offer;
+      await ensurePeer().setRemoteDescription(new RTCSessionDescription(offer));
+      for (const ice of pendingIce) { try { await pc.addIceCandidate(new RTCIceCandidate(ice)); } catch {} }
+      pendingIce = [];
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await api('/api/chat', { method: 'POST', body: { kind: 'call_answer', body: '[Jawab]', attachment: JSON.stringify({ callId: currentCall.id, sdp: answer }) } });
+      loadChat({ append: true });
+    } catch (err) {
+      console.error(err);
+      toast('Gagal menerima panggilan.', 'error');
+      endCallLocal(true);
+    }
+  }
+
+  function endCallLocal(notify) {
+    if (notify && currentCall) {
+      api('/api/chat', { method: 'POST', body: { kind: 'call_end', body: '[Akhiri]', attachment: JSON.stringify({ callId: currentCall.id }) } }).catch(() => {});
+    }
+    if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
+    if (remoteStream) { remoteStream.getTracks().forEach((t) => t.stop()); remoteStream = null; }
+    if (pc) { try { pc.close(); } catch {} pc = null; }
+    if (chatRemoteVideo) chatRemoteVideo.srcObject = null;
+    if (chatLocalVideo) { chatLocalVideo.srcObject = null; chatLocalVideo.classList.add('hidden'); }
+    currentCall = null;
+    pendingIce = [];
+    showCallUI(false);
+    if (chatCallAccept) chatCallAccept.classList.add('hidden');
+  }
+
+  function handleSignal(m) {
+    if (!isSignal(m.kind) || seenSignalIds.has(m.id)) return;
+    seenSignalIds.add(m.id);
+    // only act on signals from the other side for incoming call UI
+    const fromOther = m.sender_role !== 'employee';
+    const payload = safeJson(m.attachment) || {};
+
+    if (m.kind === 'call_offer' && fromOther) {
+      // ignore if already in call
+      if (currentCall) return;
+      currentCall = { id: payload.callId, mode: payload.mode || 'audio', incoming: true, from: m.sender_name || 'Admin', offer: payload.sdp };
+      showCallUI(true);
+      setCallStatus((currentCall.mode === 'video' ? 'Video call' : 'Panggilan suara') + ' masuk...');
+      if (chatCallName) chatCallName.textContent = m.sender_name || 'Admin';
+      if (chatCallAccept) chatCallAccept.classList.remove('hidden');
+      if (!chatOpen) { chatUnread += 1; renderChatBadge(); toast('Panggilan masuk dari admin. Buka chat untuk menjawab.', 'info'); }
+      return;
+    }
+    if (!currentCall || (payload.callId && currentCall.id && payload.callId !== currentCall.id)) {
+      // still allow end/reject cleanup for same call
+      if ((m.kind === 'call_end' || m.kind === 'call_reject') && currentCall && payload.callId === currentCall.id) {
+        setCallStatus(m.kind === 'call_reject' ? 'Panggilan ditolak' : 'Panggilan berakhir');
+        setTimeout(() => endCallLocal(false), 800);
+      }
+      return;
+    }
+    if (m.kind === 'call_answer' && fromOther) {
+      if (pc && payload.sdp) {
+        pc.setRemoteDescription(new RTCSessionDescription(payload.sdp)).then(async () => {
+          for (const ice of pendingIce) { try { await pc.addIceCandidate(new RTCIceCandidate(ice)); } catch {} }
+          pendingIce = [];
+          setCallStatus('Tersambung');
+        }).catch(console.error);
+      }
+      return;
+    }
+    if (m.kind === 'call_ice' && fromOther) {
+      if (payload.candidate) {
+        if (pc && pc.remoteDescription) pc.addIceCandidate(new RTCIceCandidate(payload.candidate)).catch(() => {});
+        else pendingIce.push(payload.candidate);
+      }
+      return;
+    }
+    if ((m.kind === 'call_end' || m.kind === 'call_reject') && fromOther) {
+      setCallStatus(m.kind === 'call_reject' ? 'Panggilan ditolak' : 'Panggilan berakhir');
+      setTimeout(() => endCallLocal(false), 800);
+    }
+  }
+
+  // --- bindings ---
+  if (chatFab) chatFab.addEventListener('click', () => setChatOpen(!chatOpen));
+  if (chatPanelClose) chatPanelClose.addEventListener('click', () => setChatOpen(false));
+
+  if (chatForm) {
+    chatForm.addEventListener('submit', (e) => { e.preventDefault(); sendChat(chatInput ? chatInput.value : ''); });
+  }
+  if (chatAttachBtn && chatImageInput) chatAttachBtn.addEventListener('click', () => chatImageInput.click());
+  if (chatImageInput) chatImageInput.addEventListener('change', () => handleImagePick(chatImageInput.files && chatImageInput.files[0]));
+  if (chatImageCancel) chatImageCancel.addEventListener('click', clearPendingImage);
+  if (chatCallAudioBtn) chatCallAudioBtn.addEventListener('click', () => startCall('audio'));
+  if (chatCallVideoBtn) chatCallVideoBtn.addEventListener('click', () => startCall('video'));
+  if (chatCallAccept) chatCallAccept.addEventListener('click', acceptIncomingCall);
+  if (chatCallHangup) chatCallHangup.addEventListener('click', () => {
+    if (currentCall && currentCall.incoming && pc == null) {
+      // reject
+      api('/api/chat', { method: 'POST', body: { kind: 'call_reject', body: '[Tolak]', attachment: JSON.stringify({ callId: currentCall.id }) } }).catch(() => {});
+      endCallLocal(false);
+    } else {
+      endCallLocal(true);
+    }
+  });
 
   function startChatPolling() {
     stopChatPolling();
-    loadChat({ append: false });
-    chatTimer = setInterval(() => loadChat({ append: true }), 5000);
+    chatTimer = setInterval(() => loadChat({ append: true }), 4000);
   }
   function stopChatPolling() { if (chatTimer) { clearInterval(chatTimer); chatTimer = null; } }
+
+  // Poll in background for badge when app visible but chat closed
+  function startChatBackgroundPoll() {
+    setInterval(() => {
+      if (!state.employee) return;
+      if (chatVisible()) return; // foreground poll handles it
+      // lightweight poll
+      const qs = chatLastId ? ('?since_id=' + encodeURIComponent(chatLastId)) : '';
+      api('/api/chat' + qs).then((data) => {
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!items.length) return;
+        // process signals even when closed
+        for (const m of items) {
+          if (m.id > chatLastId) chatLastId = m.id;
+          if (isSignal(m.kind)) handleSignal(m);
+          else if (m.sender_role === 'admin') { chatUnread += 1; }
+        }
+        // don't render messages while closed except keep lastId; they'll render on open
+        // but we need to reset lastId so open reloads fully
+        // simpler: mark that refresh needed
+        renderChatBadge();
+        // force full reload on next open
+        window.__chatNeedsReload = true;
+      }).catch(() => {});
+    }, 6000);
+  }
+  // adjust setChatOpen to honor reload flag
+  const _setChatOpen = setChatOpen;
+  setChatOpen = function(open) {
+    chatOpen = !!open;
+    if (chatPanel) { chatPanel.classList.toggle('hidden', !chatOpen); chatPanel.setAttribute('aria-hidden', String(!chatOpen)); }
+    if (chatFab) { chatFab.classList.toggle('is-open', chatOpen); chatFab.setAttribute('aria-expanded', String(chatOpen)); }
+    if (chatOpen) {
+      chatUnread = 0; renderChatBadge();
+      window.__chatNeedsReload = false;
+      chatLastId = 0; // full reload to be safe/simple
+      loadChat({ append: false }).then(() => startChatPolling());
+      setTimeout(() => chatInput && chatInput.focus(), 120);
+    } else {
+      stopChatPolling();
+    }
+  };
 
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
@@ -1215,9 +1603,7 @@
     appPages.forEach((page) => page.classList.toggle('hidden', page.dataset.page !== name));
     setActiveMenu(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (name === 'chat') startChatPolling();
-    else stopChatPolling();
-    if (name !== 'attendance' && name !== 'chat') loadServicePage(name);
+    if (name !== 'attendance') loadServicePage(name);
   }
 
   menuButtons.forEach((btn) => {
@@ -1288,6 +1674,13 @@
       startClock();
       await loadStatus();
       updateMainLocation();
+      // baseline chat lastId so we don't count old messages as unread
+      try {
+        const data = await api('/api/chat');
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (items.length) chatLastId = items[items.length - 1].id;
+      } catch {}
+      startChatBackgroundPoll();
     } catch {
       showLogin();
       els.nip.focus();

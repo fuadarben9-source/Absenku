@@ -866,15 +866,35 @@ function mapChat(row) {
     sender_role: row.sender_role,
     sender_name: row.sender_name,
     body: row.body,
+    kind: row.kind || 'text',
+    attachment: row.attachment || '',
     created_at: row.created_at,
   };
+}
+
+function normalizeChatPayload(bodyIn) {
+  const kind = ['text', 'image', 'call_offer', 'call_answer', 'call_ice', 'call_end', 'call_reject'].includes(bodyIn?.kind)
+    ? bodyIn.kind : 'text';
+  let body = parseText(bodyIn?.body, 'Pesan', { required: kind === 'text', min: kind === 'text' ? 1 : 0, max: 1000 });
+  let attachment = typeof bodyIn?.attachment === 'string' ? bodyIn.attachment : '';
+  if (kind === 'image') {
+    if (!attachment.startsWith('data:image/')) throw httpError(400, 'Lampiran gambar tidak valid.');
+    if (attachment.length > 2_000_000) throw httpError(400, 'Ukuran gambar maksimal 1,5 MB.');
+    if (!body) body = '[Gambar]';
+  } else if (kind.startsWith('call_')) {
+    if (attachment && attachment.length > 200_000) throw httpError(400, 'Data panggilan terlalu besar.');
+    if (!body) body = '[Panggilan]';
+  } else {
+    attachment = '';
+  }
+  return { kind, body, attachment };
 }
 
 app.get('/api/chat', requireEmployee, async (c) => {
   const sinceId = Number(c.req.query('since_id') || 0);
   const rows = await all(
     c.env,
-    `SELECT id, sender_role, sender_name, body, created_at
+    `SELECT id, sender_role, sender_name, body, kind, attachment, created_at
      FROM chat_messages
      WHERE id > ?
      ORDER BY id DESC
@@ -886,15 +906,15 @@ app.get('/api/chat', requireEmployee, async (c) => {
 
 app.post('/api/chat', requireEmployee, async (c) => {
   const bodyIn = await c.req.json().catch(() => ({}));
-  const body = parseText(bodyIn?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+  const { kind, body, attachment } = normalizeChatPayload(bodyIn || {});
   const emp = c.get('employee');
   await run(
     c.env,
-    `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body)
-     VALUES ('employee', ?, ?, ?)`,
-    emp.id, emp.name, body
+    `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body, kind, attachment)
+     VALUES ('employee', ?, ?, ?, ?, ?)`,
+    emp.id, emp.name, body, kind, attachment
   );
-  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
+  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, kind, attachment, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
   return c.json({ ok: true, item: mapChat(row) }, 201);
 });
 
@@ -902,7 +922,7 @@ app.get('/api/admin/chat', requireAdmin, async (c) => {
   const sinceId = Number(c.req.query('since_id') || 0);
   const rows = await all(
     c.env,
-    `SELECT id, sender_role, sender_name, body, created_at
+    `SELECT id, sender_role, sender_name, body, kind, attachment, created_at
      FROM chat_messages
      WHERE id > ?
      ORDER BY id DESC
@@ -914,15 +934,15 @@ app.get('/api/admin/chat', requireAdmin, async (c) => {
 
 app.post('/api/admin/chat', requireAdmin, async (c) => {
   const bodyIn = await c.req.json().catch(() => ({}));
-  const body = parseText(bodyIn?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+  const { kind, body, attachment } = normalizeChatPayload(bodyIn || {});
   const admin = c.get('admin');
   await run(
     c.env,
-    `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body)
-     VALUES ('admin', ?, ?, ?)`,
-    admin.id, admin.name || admin.username || 'Admin', body
+    `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body, kind, attachment)
+     VALUES ('admin', ?, ?, ?, ?, ?)`,
+    admin.id, admin.name || admin.username || 'Admin', body, kind, attachment
   );
-  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
+  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, kind, attachment, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
   return c.json({ ok: true, item: mapChat(row) }, 201);
 });
 /* ------------------------------------------------------------------ */

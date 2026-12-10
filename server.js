@@ -767,15 +767,36 @@ function mapChat(row) {
     sender_role: row.sender_role,
     sender_name: row.sender_name,
     body: row.body,
+    kind: row.kind || 'text',
+    attachment: row.attachment || '',
     created_at: row.created_at,
   };
+}
+
+function normalizeChatPayload(bodyIn) {
+  const kind = ['text', 'image', 'call_offer', 'call_answer', 'call_ice', 'call_end', 'call_reject'].includes(bodyIn?.kind)
+    ? bodyIn.kind : 'text';
+  let body = parseText(bodyIn?.body, 'Pesan', { required: kind === 'text', min: kind === 'text' ? 1 : 0, max: 1000 });
+  let attachment = typeof bodyIn?.attachment === 'string' ? bodyIn.attachment : '';
+  if (kind === 'image') {
+    if (!attachment.startsWith('data:image/')) throw httpError(400, 'Lampiran gambar tidak valid.');
+    if (attachment.length > 2_000_000) throw httpError(400, 'Ukuran gambar maksimal 1,5 MB.');
+    if (!body) body = '[Gambar]';
+  } else if (kind.startsWith('call_')) {
+    // attachment carries signaling JSON (offer/answer/ice) - keep bounded
+    if (attachment && attachment.length > 200_000) throw httpError(400, 'Data panggilan terlalu besar.');
+    if (!body) body = '[Panggilan]';
+  } else {
+    attachment = '';
+  }
+  return { kind, body, attachment };
 }
 
 app.get('/api/chat', requireEmployee, (req, res) => {
   const sinceId = Number(req.query.since_id || 0);
   const rows = db
     .prepare(
-      `SELECT id, sender_role, sender_name, body, created_at
+      `SELECT id, sender_role, sender_name, body, kind, attachment, created_at
        FROM chat_messages
        WHERE id > ?
        ORDER BY id DESC
@@ -787,14 +808,14 @@ app.get('/api/chat', requireEmployee, (req, res) => {
 
 app.post('/api/chat', requireEmployee, (req, res, next) => {
   try {
-    const body = parseText(req.body?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+    const { kind, body, attachment } = normalizeChatPayload(req.body || {});
     const info = db
       .prepare(
-        `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body)
-         VALUES ('employee', ?, ?, ?)`
+        `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body, kind, attachment)
+         VALUES ('employee', ?, ?, ?, ?, ?)`
       )
-      .run(req.employee.id, req.employee.name, body);
-    const row = db.prepare('SELECT id, sender_role, sender_name, body, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
+      .run(req.employee.id, req.employee.name, body, kind, attachment);
+    const row = db.prepare('SELECT id, sender_role, sender_name, body, kind, attachment, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
     res.status(201).json({ ok: true, item: mapChat(row) });
   } catch (err) { next(err); }
 });
@@ -803,7 +824,7 @@ app.get('/api/admin/chat', requireAdmin, (req, res) => {
   const sinceId = Number(req.query.since_id || 0);
   const rows = db
     .prepare(
-      `SELECT id, sender_role, sender_name, body, created_at
+      `SELECT id, sender_role, sender_name, body, kind, attachment, created_at
        FROM chat_messages
        WHERE id > ?
        ORDER BY id DESC
@@ -815,14 +836,14 @@ app.get('/api/admin/chat', requireAdmin, (req, res) => {
 
 app.post('/api/admin/chat', requireAdmin, (req, res, next) => {
   try {
-    const body = parseText(req.body?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+    const { kind, body, attachment } = normalizeChatPayload(req.body || {});
     const info = db
       .prepare(
-        `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body)
-         VALUES ('admin', ?, ?, ?)`
+        `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body, kind, attachment)
+         VALUES ('admin', ?, ?, ?, ?, ?)`
       )
-      .run(req.admin.id, req.admin.name || req.admin.username || 'Admin', body);
-    const row = db.prepare('SELECT id, sender_role, sender_name, body, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
+      .run(req.admin.id, req.admin.name || req.admin.username || 'Admin', body, kind, attachment);
+    const row = db.prepare('SELECT id, sender_role, sender_name, body, kind, attachment, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
     res.status(201).json({ ok: true, item: mapChat(row) });
   } catch (err) { next(err); }
 });

@@ -155,6 +155,8 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   admin_id INTEGER REFERENCES admins(id) ON DELETE SET NULL,
   sender_name TEXT NOT NULL,
   body TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'text',
+  attachment TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -208,6 +210,15 @@ export function ensureReady(env) {
   return readyPromise;
 }
 
+async function ensureChatColumns(env) {
+  for (const sql of [
+    "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
+    "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''",
+  ]) {
+    try { await run(env, sql); } catch (e) { /* column exists */ }
+  }
+}
+
 async function setup(env) {
   // D1.exec() memecah query per baris, jadi skema dijalankan sebagai batch
   // berisi satu statement per elemen.
@@ -216,6 +227,7 @@ async function setup(env) {
     .filter(Boolean)
     .map((statement) => env.DB.prepare(statement));
   await env.DB.batch(statements);
+  await ensureChatColumns(env);
   await seed(env);
 }
 
