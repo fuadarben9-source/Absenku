@@ -79,7 +79,11 @@
   </div>
 
   <nav class="admin-tabs" aria-label="Menu admin">
-    <button data-tab="attendance" class="is-active">Data Absensi</button>
+    <button data-tab="attendance" class="is-active">Absensi</button>
+    <button data-tab="leaves">Cuti</button>
+    <button data-tab="overtime">Lembur</button>
+    <button data-tab="trips">Dinas Luar</button>
+    <button data-tab="payslips">Slip Gaji</button>
     <button data-tab="employees">Karyawan</button>
     <button data-tab="settings">Pengaturan</button>
     <button data-tab="users" id="tabUsers" class="hidden">Akun Admin</button>
@@ -152,6 +156,158 @@
         </thead>
         <tbody id="employeeBody">
           <tr><td colspan="5" class="empty-state">Memuat data…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Cuti -->
+  <section data-panel="leaves" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Pengajuan cuti</h2>
+        <p>Tinjau dan setujui permohonan cuti atau izin karyawan.</p>
+      </div>
+      <div class="filters">
+        <label>Status
+          <select id="leaveFilter">
+            <option value="all">Semua</option>
+            <option value="pending">Menunggu</option>
+            <option value="approved">Disetujui</option>
+            <option value="rejected">Ditolak</option>
+          </select>
+        </label>
+        <button id="refreshLeaves" class="btn btn-secondary btn-sm">Muat ulang</button>
+      </div>
+    </div>
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Karyawan</th>
+            <th>Jenis</th>
+            <th>Tanggal</th>
+            <th>Alasan</th>
+            <th>Status</th>
+            <th>Catatan admin</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="leaveBody">
+          <tr><td colspan="7" class="empty-state">Memuat data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Lembur -->
+  <section data-panel="overtime" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Pengajuan lembur</h2>
+        <p>Tinjau permohonan lembur karyawan.</p>
+      </div>
+      <div class="filters">
+        <label>Status
+          <select id="overtimeFilter">
+            <option value="all">Semua</option>
+            <option value="pending">Menunggu</option>
+            <option value="approved">Disetujui</option>
+            <option value="rejected">Ditolak</option>
+          </select>
+        </label>
+        <button id="refreshOvertime" class="btn btn-secondary btn-sm">Muat ulang</button>
+      </div>
+    </div>
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Karyawan</th>
+            <th>Tanggal</th>
+            <th>Jam</th>
+            <th>Alasan</th>
+            <th>Status</th>
+            <th>Catatan admin</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="overtimeBody">
+          <tr><td colspan="7" class="empty-state">Memuat data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Dinas Luar -->
+  <section data-panel="trips" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Pengajuan dinas luar</h2>
+        <p>Tinjau permohonan perjalanan dinas karyawan.</p>
+      </div>
+      <div class="filters">
+        <label>Status
+          <select id="tripFilter">
+            <option value="all">Semua</option>
+            <option value="pending">Menunggu</option>
+            <option value="approved">Disetujui</option>
+            <option value="rejected">Ditolak</option>
+          </select>
+        </label>
+        <button id="refreshTrips" class="btn btn-secondary btn-sm">Muat ulang</button>
+      </div>
+    </div>
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Karyawan</th>
+            <th>Tujuan</th>
+            <th>Tanggal</th>
+            <th>Keperluan</th>
+            <th>Status</th>
+            <th>Catatan admin</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="tripBody">
+          <tr><td colspan="7" class="empty-state">Memuat data...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Slip Gaji -->
+  <section data-panel="payslips" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Slip gaji</h2>
+        <p>Buat dan publikasikan slip gaji untuk karyawan.</p>
+      </div>
+      <div class="filters">
+        <label>Periode <input type="month" id="payslipPeriodFilter"></label>
+        <button id="refreshPayslips" class="btn btn-secondary btn-sm">Muat ulang</button>
+        <button id="addPayslip" class="btn btn-primary btn-sm">+ Tambah slip gaji</button>
+      </div>
+    </div>
+    <div class="card table-wrap">
+      <table class="data">
+        <thead>
+          <tr>
+            <th>Karyawan</th>
+            <th>Periode</th>
+            <th>Gaji pokok</th>
+            <th>Tunjangan</th>
+            <th>Lembur</th>
+            <th>Potongan</th>
+            <th>Bersih</th>
+            <th>Status</th>
+            <th>Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="payslipBody">
+          <tr><td colspan="9" class="empty-state">Memuat data...</td></tr>
         </tbody>
       </table>
     </div>

@@ -9,6 +9,10 @@
     office: null,
     employees: [],
     attendance: null,
+    leaves: [],
+    overtime: [],
+    trips: [],
+    payslips: [],
     admin: null,
     adminUsers: [],
     mustChangePassword: false,
@@ -96,6 +100,23 @@
     adminUserFormError: $('#adminUserFormError'),
     adminUserCancel: $('#adminUserCancel'),
     adminUserSave: $('#adminUserSave'),
+    // Cuti
+    leaveFilter: $('#leaveFilter'),
+    refreshLeaves: $('#refreshLeaves'),
+    leaveBody: $('#leaveBody'),
+    // Lembur
+    overtimeFilter: $('#overtimeFilter'),
+    refreshOvertime: $('#refreshOvertime'),
+    overtimeBody: $('#overtimeBody'),
+    // Dinas luar
+    tripFilter: $('#tripFilter'),
+    refreshTrips: $('#refreshTrips'),
+    tripBody: $('#tripBody'),
+    // Slip gaji
+    payslipPeriodFilter: $('#payslipPeriodFilter'),
+    refreshPayslips: $('#refreshPayslips'),
+    addPayslip: $('#addPayslip'),
+    payslipBody: $('#payslipBody'),
   };
 
   /* ------------------------------ Helper ------------------------------ */
@@ -354,6 +375,10 @@
     });
 
     if (tab === 'attendance') loadAttendance();
+    if (tab === 'leaves') loadLeaves();
+    if (tab === 'overtime') loadOvertime();
+    if (tab === 'trips') loadTrips();
+    if (tab === 'payslips') loadPayslips();
     if (tab === 'employees') loadEmployees();
     if (tab === 'settings') loadOffice();
     if (tab === 'users') loadAdminUsers();
@@ -959,6 +984,256 @@
       fail(error);
     }
   }
+
+  /* ------------------------------ Layanan: Cuti/Lembur/Dinas -------------------------- */
+
+  function statusBadge(status) {
+    const map = { pending:['warn','Menunggu'], approved:['success','Disetujui'], rejected:['danger','Ditolak'] };
+    const [kind,text] = map[status] || ['neutral', status || '-'];
+    const node = el('span', 'badge-sm ' + kind, text);
+    return node;
+  }
+
+  function formatDayLong(day) {
+    if (!day) return '-';
+    return new Intl.DateTimeFormat('id-ID', { weekday:'long', day:'numeric', month:'short', year:'numeric', timeZone:'UTC' }).format(new Date(day + 'T00:00:00Z'));
+  }
+  function dayRange(a,b){ if(!a) return '-'; if(!b||a===b) return formatDayLong(a); return formatDayLong(a)+' s/d '+formatDayLong(b); }
+  function rupiah(n){ return new Intl.NumberFormat('id-ID',{style:'currency',currency:'IDR',maximumFractionDigits:0}).format(Number(n)||0); }
+  function periodLabel(p){ if(!/^\d{4}-\d{2}$/.test(String(p||''))) return p||'-'; return new Intl.DateTimeFormat('id-ID',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(p+'-01T00:00:00Z')); }
+
+  function empCell(name,nip){
+    const td = el('td','emp-cell');
+    td.append(el('strong',null,name||'-'));
+    td.append(el('span',null, nip ? ('NIP '+nip) : ''));
+    return td;
+  }
+
+  function actionButtons(status, onApprove, onReject){
+    const wrap = el('div','action-group');
+    const a = el('button','action-btn', status==='approved'?'Disetujui':'Setujui');
+    a.type='button'; a.disabled = status==='approved'; a.addEventListener('click', onApprove);
+    const r = el('button','action-btn danger', status==='rejected'?'Ditolak':'Tolak');
+    r.type='button'; r.disabled = status==='rejected'; r.addEventListener('click', onReject);
+    wrap.append(a,r); return wrap;
+  }
+
+  async function updateRequest(kind, id, status){
+    const note = window.prompt('Catatan admin (opsional):', '') ?? '';
+    if (note === null) return;
+    try {
+      await api('/api/admin/' + kind + '/' + id, { method:'PUT', body:{ status, admin_note: note.trim() } });
+      toast('Status diperbarui.', 'success');
+      if (kind==='leaves') loadLeaves(); else if (kind==='overtime') loadOvertime(); else loadTrips();
+    } catch (err) { fail(err); }
+  }
+
+  const LEAVE_TYPES = { annual:'Cuti tahunan', sick:'Sakit', permission:'Izin', other:'Lainnya' };
+
+  async function loadLeaves(){
+    const status = (els.leaveFilter && els.leaveFilter.value) || 'all';
+    try {
+      const data = await api('/api/admin/leaves?status=' + encodeURIComponent(status));
+      state.leaves = data.items || [];
+      renderLeaves();
+    } catch (err) { fail(err); }
+  }
+  function renderLeaves(){
+    const tbody = els.leaveBody; tbody.textContent='';
+    if(!state.leaves.length){ const tr=el('tr'); const td=el('td','empty-state','Belum ada pengajuan cuti.'); td.colSpan=7; tr.append(td); tbody.append(tr); return; }
+    for(const item of state.leaves){
+      const tr = el('tr');
+      tr.append(empCell(item.employee_name,item.employee_nip));
+      tr.append(el('td',null, LEAVE_TYPES[item.type]||item.type||'-'));
+      tr.append(el('td',null, dayRange(item.start_day,item.end_day)));
+      tr.append(el('td',null, item.reason||'-'));
+      const st=el('td'); st.append(statusBadge(item.status)); tr.append(st);
+      tr.append(el('td',null, item.admin_note||'-'));
+      const act=el('td'); act.append(actionButtons(item.status, ()=>updateRequest('leaves',item.id,'approved'), ()=>updateRequest('leaves',item.id,'rejected'))); tr.append(act);
+      tbody.append(tr);
+    }
+  }
+  if (els.refreshLeaves) els.refreshLeaves.addEventListener('click', loadLeaves);
+  if (els.leaveFilter) els.leaveFilter.addEventListener('change', loadLeaves);
+
+  async function loadOvertime(){
+    const status = (els.overtimeFilter && els.overtimeFilter.value) || 'all';
+    try {
+      const data = await api('/api/admin/overtime?status=' + encodeURIComponent(status));
+      state.overtime = data.items || [];
+      renderOvertime();
+    } catch (err) { fail(err); }
+  }
+  function renderOvertime(){
+    const tbody = els.overtimeBody; tbody.textContent='';
+    if(!state.overtime.length){ const tr=el('tr'); const td=el('td','empty-state','Belum ada pengajuan lembur.'); td.colSpan=7; tr.append(td); tbody.append(tr); return; }
+    for(const item of state.overtime){
+      const tr = el('tr');
+      tr.append(empCell(item.employee_name,item.employee_nip));
+      tr.append(el('td',null, formatDayLong(item.day)));
+      tr.append(el('td',null, (item.start_time||'-') + ' - ' + (item.end_time||'-')));
+      tr.append(el('td',null, item.reason||'-'));
+      const st=el('td'); st.append(statusBadge(item.status)); tr.append(st);
+      tr.append(el('td',null, item.admin_note||'-'));
+      const act=el('td'); act.append(actionButtons(item.status, ()=>updateRequest('overtime',item.id,'approved'), ()=>updateRequest('overtime',item.id,'rejected'))); tr.append(act);
+      tbody.append(tr);
+    }
+  }
+  if (els.refreshOvertime) els.refreshOvertime.addEventListener('click', loadOvertime);
+  if (els.overtimeFilter) els.overtimeFilter.addEventListener('change', loadOvertime);
+
+  async function loadTrips(){
+    const status = (els.tripFilter && els.tripFilter.value) || 'all';
+    try {
+      const data = await api('/api/admin/trips?status=' + encodeURIComponent(status));
+      state.trips = data.items || [];
+      renderTrips();
+    } catch (err) { fail(err); }
+  }
+  function renderTrips(){
+    const tbody = els.tripBody; tbody.textContent='';
+    if(!state.trips.length){ const tr=el('tr'); const td=el('td','empty-state','Belum ada pengajuan dinas luar.'); td.colSpan=7; tr.append(td); tbody.append(tr); return; }
+    for(const item of state.trips){
+      const tr = el('tr');
+      tr.append(empCell(item.employee_name,item.employee_nip));
+      tr.append(el('td',null, item.destination||'-'));
+      tr.append(el('td',null, dayRange(item.start_day,item.end_day)));
+      tr.append(el('td',null, item.purpose||'-'));
+      const st=el('td'); st.append(statusBadge(item.status)); tr.append(st);
+      tr.append(el('td',null, item.admin_note||'-'));
+      const act=el('td'); act.append(actionButtons(item.status, ()=>updateRequest('trips',item.id,'approved'), ()=>updateRequest('trips',item.id,'rejected'))); tr.append(act);
+      tbody.append(tr);
+    }
+  }
+  if (els.refreshTrips) els.refreshTrips.addEventListener('click', loadTrips);
+  if (els.tripFilter) els.tripFilter.addEventListener('change', loadTrips);
+
+  /* ------------------------------ Slip gaji -------------------------- */
+
+  async function loadPayslips(){
+    const period = (els.payslipPeriodFilter && els.payslipPeriodFilter.value) || '';
+    const q = period ? ('?period=' + encodeURIComponent(period)) : '';
+    try {
+      const data = await api('/api/admin/payslips' + q);
+      state.payslips = data.items || [];
+      renderPayslips();
+    } catch (err) { fail(err); }
+  }
+  function renderPayslips(){
+    const tbody = els.payslipBody; tbody.textContent='';
+    if(!state.payslips.length){ const tr=el('tr'); const td=el('td','empty-state','Belum ada slip gaji.'); td.colSpan=9; tr.append(td); tbody.append(tr); return; }
+    for(const item of state.payslips){
+      const tr = el('tr');
+      tr.append(empCell(item.employee_name,item.employee_nip));
+      tr.append(el('td',null, periodLabel(item.period)));
+      tr.append(el('td',null, rupiah(item.base_salary)));
+      tr.append(el('td',null, rupiah(item.allowances)));
+      tr.append(el('td',null, rupiah(item.overtime_pay)));
+      tr.append(el('td',null, rupiah(item.deductions)));
+      tr.append(el('td',null, rupiah(item.net_salary)));
+      const st=el('td'); st.append(el('span','badge-sm ' + (item.published ? 'success':'neutral'), item.published ? 'Dipublikasikan':'Draft')); tr.append(st);
+      const act=el('td'); const wrap=el('div','action-group');
+      const edit=el('button','action-btn','Edit'); edit.type='button'; edit.addEventListener('click', ()=>openPayslipModal(item));
+      const del=el('button','action-btn danger','Hapus'); del.type='button'; del.addEventListener('click', ()=>deletePayslip(item));
+      wrap.append(edit,del); act.append(wrap); tr.append(act);
+      tbody.append(tr);
+    }
+  }
+
+  function ensurePayslipModal(){
+    if ($('#payslipModal')) return;
+    const modal = el('div','modal hidden'); modal.id='payslipModal'; modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true');
+    modal.innerHTML = `
+      <div class="modal-card" style="width:min(520px,100%)">
+        <header class="modal-head">
+          <div><p class="eyebrow">Slip gaji</p><h2 id="payslipModalTitle">Tambah slip gaji</h2></div>
+          <button id="payslipModalClose" class="icon-btn" aria-label="Tutup" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </header>
+        <form id="payslipForm">
+          <input type="hidden" id="payslipId">
+          <div class="form-grid">
+            <label class="field"><span>Karyawan</span><select id="payslipEmployee" required></select></label>
+            <label class="field"><span>Periode</span><input id="payslipPeriod" type="month" required></label>
+            <label class="field"><span>Gaji pokok</span><input id="payslipBase" type="number" min="0" step="1000" value="0" required></label>
+            <label class="field"><span>Tunjangan</span><input id="payslipAllow" type="number" min="0" step="1000" value="0"></label>
+            <label class="field"><span>Upah lembur</span><input id="payslipOver" type="number" min="0" step="1000" value="0"></label>
+            <label class="field"><span>Potongan</span><input id="payslipDeduct" type="number" min="0" step="1000" value="0"></label>
+          </div>
+          <label class="field"><span>Catatan</span><textarea id="payslipNote" rows="2" maxlength="500" placeholder="Opsional"></textarea></label>
+          <label class="checkbox-row"><input type="checkbox" id="payslipPublished" checked> Publikasikan ke karyawan</label>
+          <p id="payslipFormError" class="form-error hidden" role="alert"></p>
+          <div class="modal-actions">
+            <button type="button" id="payslipCancel" class="btn btn-ghost">Batal</button>
+            <button type="submit" id="payslipSave" class="btn btn-primary">Simpan</button>
+          </div>
+        </form>
+      </div>`;
+    document.body.appendChild(modal);
+    $('#payslipModalClose').addEventListener('click', closePayslipModal);
+    $('#payslipCancel').addEventListener('click', closePayslipModal);
+    modal.addEventListener('click', (e)=>{ if(e.target===modal) closePayslipModal(); });
+    $('#payslipForm').addEventListener('submit', savePayslip);
+  }
+
+  function closePayslipModal(){ const m=$('#payslipModal'); if(m) m.classList.add('hidden'); document.body.style.overflow=''; }
+  function openPayslipModal(item){
+    ensurePayslipModal();
+    const sel = $('#payslipEmployee'); sel.innerHTML='';
+    const list = (state.employees && state.employees.length ? state.employees : []);
+    if(!list.length){ const opt=document.createElement('option'); opt.value=''; opt.textContent='Muat data karyawan dulu...'; sel.appendChild(opt); }
+    for(const emp of list){ const opt=document.createElement('option'); opt.value=String(emp.id); opt.textContent=emp.name + ' ('+emp.nip+')'; sel.appendChild(opt); }
+    $('#payslipId').value = item ? item.id : '';
+    $('#payslipModalTitle').textContent = item ? 'Edit slip gaji' : 'Tambah slip gaji';
+    $('#payslipEmployee').value = item ? String(item.employee_id) : (list[0] ? String(list[0].id) : '');
+    $('#payslipEmployee').disabled = !!item;
+    $('#payslipPeriod').value = item ? item.period : (new Date().toISOString().slice(0,7));
+    $('#payslipPeriod').disabled = !!item;
+    $('#payslipBase').value = item ? item.base_salary : 0;
+    $('#payslipAllow').value = item ? item.allowances : 0;
+    $('#payslipOver').value = item ? item.overtime_pay : 0;
+    $('#payslipDeduct').value = item ? item.deductions : 0;
+    $('#payslipNote').value = item ? (item.note||'') : '';
+    $('#payslipPublished').checked = item ? !!item.published : true;
+    const err = $('#payslipFormError'); if (err) err.classList.add('hidden');
+    $('#payslipModal').classList.remove('hidden'); document.body.style.overflow='hidden';
+  }
+
+  async function savePayslip(e){
+    e.preventDefault();
+    const id = $('#payslipId').value;
+    const err = $('#payslipFormError'); err.classList.add('hidden');
+    const body = {
+      employee_id: Number($('#payslipEmployee').value),
+      period: $('#payslipPeriod').value,
+      base_salary: Number($('#payslipBase').value||0),
+      allowances: Number($('#payslipAllow').value||0),
+      overtime_pay: Number($('#payslipOver').value||0),
+      deductions: Number($('#payslipDeduct').value||0),
+      note: $('#payslipNote').value.trim(),
+      published: $('#payslipPublished').checked ? 1 : 0,
+    };
+    const saveBtn = $('#payslipSave');
+    saveBtn.disabled = true;
+    try {
+      if (id) await api('/api/admin/payslips/' + id, { method:'PUT', body });
+      else await api('/api/admin/payslips', { method:'POST', body });
+      toast('Slip gaji disimpan.', 'success');
+      closePayslipModal();
+      loadPayslips();
+    } catch (ex) {
+      err.textContent = ex.message; err.classList.remove('hidden');
+    } finally { saveBtn.disabled = false; }
+  }
+
+  async function deletePayslip(item){
+    if(!window.confirm('Hapus slip gaji ' + periodLabel(item.period) + ' untuk ' + (item.employee_name||'karyawan ini') + '?')) return;
+    try { await api('/api/admin/payslips/' + item.id, { method:'DELETE' }); toast('Slip gaji dihapus.','success'); loadPayslips(); }
+    catch(err){ fail(err); }
+  }
+
+  if (els.refreshPayslips) els.refreshPayslips.addEventListener('click', loadPayslips);
+  if (els.payslipPeriodFilter) els.payslipPeriodFilter.addEventListener('change', loadPayslips);
+  if (els.addPayslip) els.addPayslip.addEventListener('click', async ()=>{ if(!state.employees.length){ try{ await loadEmployees(); }catch{} } openPayslipModal(null); });
 
   /* ------------------------------ Pengaturan -------------------------- */
 

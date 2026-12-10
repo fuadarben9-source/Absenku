@@ -15,6 +15,7 @@
     busy: false,
     selfieStream: null,
     selfieStarting: false,
+    selfiePosition: null,
     clockTimer: null,
     submitting: false,
   };
@@ -68,6 +69,7 @@
     selfieRetake: $('#selfieRetake'),
     selfieUpload: $('#selfieUpload'),
     selfieStatus: $('#selfieStatus'),
+    selfieGeo: $('#selfieGeo'),
     back3: $('#back3'),
     locDistance: $('#locDistance'),
     locAccuracy: $('#locAccuracy'),
@@ -77,6 +79,12 @@
     locRefresh: $('#locRefresh'),
     submitAbsen: $('#submitAbsen'),
     reviewPhoto: $('#reviewPhoto'),
+    reviewGeo: $('#reviewGeo'),
+    serviceModal: $('#serviceModal'),
+    serviceClose: $('#serviceClose'),
+    serviceEyebrow: $('#serviceEyebrow'),
+    serviceTitle: $('#serviceTitle'),
+    serviceBody: $('#serviceBody'),
   };
 
   /* ------------------------------ Helper ------------------------------ */
@@ -125,6 +133,58 @@
     if (meters === null || meters === undefined || Number.isNaN(meters)) return '—';
     if (meters < 1000) return `${Math.round(meters)} m`;
     return `${(meters / 1000).toFixed(2)} km`;
+  }
+
+  function formatCoord(lat, lng) {
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return '—';
+    return `${Number(lat).toFixed(6)}, ${Number(lng).toFixed(6)}`;
+  }
+
+  function formatClock(date = new Date()) {
+    const tz = state.office?.timezone || 'Asia/Jakarta';
+    try {
+      return new Intl.DateTimeFormat('id-ID', {
+        timeZone: tz,
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+        .format(date)
+        .replaceAll('.', ':');
+    } catch {
+      return date.toLocaleString('id-ID');
+    }
+  }
+
+  function formatRupiah(value) {
+    return new Intl.NumberFormat('id-ID', {
+      style: 'currency',
+      currency: 'IDR',
+      maximumFractionDigits: 0,
+    }).format(Number(value) || 0);
+  }
+
+  function formatPeriod(period) {
+    if (!/^\d{4}-\d{2}$/.test(String(period || ''))) return period || '—';
+    return new Intl.DateTimeFormat('id-ID', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${period}-01T00:00:00Z`));
+  }
+
+  function formatDayLong(day) {
+    if (!day) return '—';
+    return new Intl.DateTimeFormat('id-ID', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${day}T00:00:00Z`));
   }
 
   function haversine(lat1, lng1, lat2, lng2) {
@@ -442,11 +502,14 @@
     state.type = state.status.today.checkIn ? 'out' : 'in';
     state.photo = null;
     state.position = null;
+    state.selfiePosition = null;
     state.busy = false;
 
     els.modalEyebrow.textContent = state.type === 'in' ? 'Absen masuk' : 'Absen keluar';
     els.selfieStatus.textContent = '';
     els.selfieStatus.className = 'status-line';
+    els.selfieGeo.textContent = 'Lokasi: mendeteksi koordinat…';
+    els.selfieGeo.className = 'coord-line';
     els.locStatus.textContent = '';
     els.locStatus.className = 'status-line';
     els.locDistance.textContent = 'Mengambil lokasi…';
@@ -456,6 +519,7 @@
     els.locFill.style.background = '';
     els.locFill.style.display = 'none';
     els.reviewPhoto.textContent = '—';
+    els.reviewGeo.textContent = '—';
     els.selfiePreview.removeAttribute('src');
     els.selfieBox.classList.remove('has-photo', 'is-active');
     els.selfieCapture.classList.add('hidden');
@@ -496,9 +560,13 @@
       } else {
         startSelfieCamera(true);
       }
+      if (!state.selfiePosition) refreshSelfieLocation();
     } else if (step === 2) {
       stopSelfieCamera();
       els.reviewPhoto.textContent = state.photo ? 'Siap dikirim' : '—';
+      els.reviewGeo.textContent = state.selfiePosition
+        ? formatCoord(state.selfiePosition.coords.latitude, state.selfiePosition.coords.longitude)
+        : '—';
       refreshModalLocation();
     }
   }
@@ -518,6 +586,58 @@
   function setStatus(node, message, kind = '') {
     node.textContent = message;
     node.className = `status-line${kind ? ` ${kind}` : ''}`;
+  }
+
+  async function refreshSelfieLocation() {
+    if (!navigator.geolocation) {
+      els.selfieGeo.textContent = 'Lokasi: browser tidak mendukung GPS.';
+      els.selfieGeo.className = 'coord-line err';
+      return;
+    }
+    els.selfieGeo.textContent = 'Lokasi: mengambil koordinat…';
+    els.selfieGeo.className = 'coord-line';
+    try {
+      const pos = await position();
+      state.selfiePosition = pos;
+      const coords = pos.coords;
+      const distance = distanceToOffice(coords.latitude, coords.longitude);
+      const parts = [
+        formatCoord(coords.latitude, coords.longitude),
+        `±${Math.round(coords.accuracy || 0)} m`,
+      ];
+      if (distance !== null) parts.push(`${formatDistance(distance)} dari kantor`);
+      els.selfieGeo.textContent = `Lokasi: ${parts.join(' · ')}`;
+      els.selfieGeo.className = 'coord-line ok';
+    } catch (error) {
+      state.selfiePosition = null;
+      els.selfieGeo.textContent = `Lokasi: ${geoErrorMessage(error)}`;
+      els.selfieGeo.className = 'coord-line err';
+    }
+  }
+
+  function drawSelfieWatermark(ctx, canvas, pos) {
+    const width = canvas.width;
+    const height = canvas.height;
+    const pad = Math.max(10, Math.round(width * 0.025));
+    const lines = [];
+    if (pos) {
+      lines.push(`Lokasi: ${formatCoord(pos.coords.latitude, pos.coords.longitude)}`);
+      lines.push(`Akurasi ±${Math.round(pos.coords.accuracy || 0)} m · ${formatClock()}`);
+    } else {
+      lines.push(`Lokasi belum tersedia · ${formatClock()}`);
+    }
+    lines.push('AbsenKu · selfie kehadiran');
+
+    const font = Math.max(12, Math.round(width * 0.026));
+    ctx.font = `600 ${font}px system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.textBaseline = 'top';
+    const block = lines.length * font * 1.4 + pad * 1.5;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.6)';
+    ctx.fillRect(0, height - block, width, block);
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, index) => {
+      ctx.fillText(line, pad, height - block + pad * 0.75 + index * font * 1.4, width - pad * 2);
+    });
   }
 
   /* ------------------------------ Selfie ------------------------------ */
@@ -582,11 +702,15 @@
     setStatus(els.selfieStatus, 'Selfie siap. Lanjut untuk mengirim absensi.', 'ok');
   }
 
-  function captureSelfie() {
+  async function captureSelfie() {
     const video = els.selfieVideo;
     if (!state.selfieStream || !video.videoWidth) {
       setStatus(els.selfieStatus, 'Kamera belum siap. Tunggu sebentar lalu coba lagi.', 'err');
       return;
+    }
+    if (!state.selfiePosition) {
+      setStatus(els.selfieStatus, 'Menunggu koordinat GPS untuk dicetak pada foto…', '');
+      await refreshSelfieLocation();
     }
     const maxWidth = 800;
     const scale = Math.min(1, maxWidth / video.videoWidth);
@@ -595,6 +719,7 @@
     canvas.height = Math.round(video.videoHeight * scale);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    drawSelfieWatermark(ctx, canvas, state.selfiePosition);
     state.photo = canvas.toDataURL('image/jpeg', 0.85);
     stopSelfieCamera();
     showSelfiePreview();
@@ -634,6 +759,7 @@
         canvas.height = Math.round(image.height * scale);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        drawSelfieWatermark(ctx, canvas, state.selfiePosition);
         state.photo = canvas.toDataURL('image/jpeg', 0.85);
         stopSelfieCamera();
         showSelfiePreview();
@@ -774,6 +900,295 @@
   }
 
   els.submitAbsen.addEventListener('click', submitAttendance);
+
+  /* ------------------------------ Layanan ----------------------------- */
+
+  const SERVICE_META = {
+    leave: {
+      eyebrow: 'Cuti & izin',
+      title: 'Cuti',
+      endpoint: '/api/leaves',
+      empty: 'Belum ada pengajuan cuti.',
+    },
+    overtime: {
+      eyebrow: 'Lembur',
+      title: 'Lembur',
+      endpoint: '/api/overtime',
+      empty: 'Belum ada pengajuan lembur.',
+    },
+    trip: {
+      eyebrow: 'Dinas luar',
+      title: 'Dinas Luar',
+      endpoint: '/api/trips',
+      empty: 'Belum ada pengajuan dinas luar.',
+    },
+    payslip: {
+      eyebrow: 'Penggajian',
+      title: 'Slip Gaji',
+      endpoint: '/api/payslips',
+      empty: 'Belum ada slip gaji yang dipublikasikan.',
+    },
+  };
+
+  const LEAVE_TYPES = {
+    annual: 'Cuti tahunan',
+    sick: 'Sakit',
+    permission: 'Izin',
+    other: 'Lainnya',
+  };
+
+  let activeService = 'leave';
+
+  function serverToday() {
+    return state.status?.today?.day || new Date().toISOString().slice(0, 10);
+  }
+
+  function dayRange(startDay, endDay) {
+    if (!startDay) return '—';
+    if (!endDay || endDay === startDay) return formatDayLong(startDay);
+    return `${formatDayLong(startDay)} – ${formatDayLong(endDay)}`;
+  }
+
+  function statusBadge(status) {
+    const map = {
+      pending: ['warn', 'Menunggu'],
+      approved: ['success', 'Disetujui'],
+      rejected: ['danger', 'Ditolak'],
+    };
+    const [kind, text] = map[status] || ['neutral', status || '—'];
+    return el('span', `badge-sm ${kind}`, text);
+  }
+
+  const REQUEST_FORMS = {
+    leave: {
+      submit: 'Ajukan cuti',
+      fields: [
+        {
+          name: 'type',
+          label: 'Jenis',
+          type: 'select',
+          value: 'annual',
+          options: Object.entries(LEAVE_TYPES).map(([value, label]) => ({ value, label })),
+        },
+        { name: 'start_day', label: 'Tanggal mulai', type: 'date', required: true },
+        { name: 'end_day', label: 'Tanggal selesai', type: 'date', required: true },
+        { name: 'reason', label: 'Alasan', type: 'textarea', required: true, rows: 3 },
+      ],
+    },
+    overtime: {
+      submit: 'Ajukan lembur',
+      fields: [
+        { name: 'day', label: 'Tanggal lembur', type: 'date', required: true },
+        { name: 'start_time', label: 'Jam mulai', type: 'time', required: true, value: '17:00' },
+        { name: 'end_time', label: 'Jam selesai', type: 'time', required: true, value: '19:00' },
+        { name: 'reason', label: 'Alasan', type: 'textarea', required: true, rows: 3 },
+      ],
+    },
+    trip: {
+      submit: 'Ajukan dinas luar',
+      fields: [
+        { name: 'start_day', label: 'Tanggal mulai', type: 'date', required: true },
+        { name: 'end_day', label: 'Tanggal selesai', type: 'date', required: true },
+        { name: 'destination', label: 'Tujuan', type: 'text', required: true },
+        { name: 'purpose', label: 'Keperluan', type: 'textarea', required: true, rows: 3 },
+      ],
+    },
+  };
+
+  function buildServiceForm(kind) {
+    const config = REQUEST_FORMS[kind];
+    const form = el('form', 'request-form');
+    const today = serverToday();
+
+    for (const field of config.fields) {
+      const label = el('label', 'field');
+      label.append(el('span', null, field.label));
+      let input;
+      if (field.type === 'select') {
+        input = el('select');
+        for (const option of field.options || []) {
+          const opt = el('option', null, option.label);
+          opt.value = option.value;
+          input.append(opt);
+        }
+      } else if (field.type === 'textarea') {
+        input = el('textarea');
+        input.rows = field.rows || 3;
+      } else {
+        input = el('input');
+        input.type = field.type;
+      }
+      input.name = field.name;
+      if (field.required) input.required = true;
+      input.value = field.value ?? (field.type === 'date' ? today : '');
+      if (field.type === 'date') input.min = '';
+      label.append(input);
+      form.append(label);
+    }
+
+    const error = el('p', 'form-error hidden');
+    const actions = el('div', 'modal-actions');
+    const submit = el('button', 'btn btn-primary', config.submit);
+    submit.type = 'submit';
+    actions.append(el('span'), submit);
+    form.append(error, actions);
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      error.classList.add('hidden');
+      const data = Object.fromEntries(new FormData(form).entries());
+      submit.disabled = true;
+      submit.textContent = 'Mengirim…';
+      try {
+        const result = await api(SERVICE_META[kind].endpoint, { method: 'POST', body: data });
+        toast(result.message || 'Pengajuan dikirim.', 'success');
+        await renderService(kind);
+      } catch (err) {
+        if (err.status === 401) {
+          closeService();
+          showLogin();
+          return;
+        }
+        error.textContent = err.message;
+        error.classList.remove('hidden');
+        submit.disabled = false;
+        submit.textContent = config.submit;
+      }
+    });
+
+    return form;
+  }
+
+  function renderRequestList(items, kind) {
+    if (!items.length) return el('p', 'empty-state', SERVICE_META[kind].empty);
+    const wrap = el('div', 'request-list');
+
+    for (const item of items) {
+      const card = el('div', 'request-item');
+      const head = el('div', 'request-head');
+
+      let title = '';
+      let subtitle = '';
+      if (kind === 'leave') {
+        title = LEAVE_TYPES[item.type] || item.type;
+        subtitle = dayRange(item.start_day, item.end_day);
+      } else if (kind === 'overtime') {
+        title = `Lembur · ${formatDayLong(item.day)}`;
+        subtitle = `${item.start_time} – ${item.end_time}`;
+      } else if (kind === 'trip') {
+        title = `Dinas luar · ${item.destination}`;
+        subtitle = dayRange(item.start_day, item.end_day);
+      }
+
+      head.append(el('strong', null, title));
+      head.append(statusBadge(item.status));
+      card.append(head);
+      if (subtitle) card.append(el('p', 'request-meta', subtitle));
+
+      const detail =
+        kind === 'leave'
+          ? item.reason
+          : kind === 'overtime'
+            ? item.reason
+            : item.purpose;
+      if (detail) card.append(el('p', 'request-text', detail));
+      if (item.admin_note) {
+        card.append(el('p', 'request-note', `Catatan admin: ${item.admin_note}`));
+      }
+      wrap.append(card);
+    }
+
+    return wrap;
+  }
+
+  function renderPayslips(items) {
+    if (!items.length) return el('p', 'empty-state', SERVICE_META.payslip.empty);
+    const wrap = el('div', 'request-list');
+
+    for (const item of items) {
+      const card = el('div', 'request-item payslip-item');
+      const head = el('div', 'request-head');
+      head.append(el('strong', null, formatPeriod(item.period)));
+      head.append(el('span', 'payroll-net', formatRupiah(item.net_salary)));
+      card.append(head);
+
+      const rows = [
+        ['Gaji pokok', item.base_salary],
+        ['Tunjangan', item.allowances],
+        ['Upah lembur', item.overtime_pay],
+        ['Potongan', item.deductions],
+      ];
+      const details = el('dl', 'payroll-details');
+      for (const [label, value] of rows) {
+        details.append(el('dt', null, label));
+        details.append(el('dd', null, formatRupiah(value)));
+      }
+      card.append(details);
+      if (item.note) card.append(el('p', 'request-note', item.note));
+      wrap.append(card);
+    }
+
+    return wrap;
+  }
+
+  async function renderService(kind) {
+    const meta = SERVICE_META[kind];
+    els.serviceBody.replaceChildren(el('p', 'empty-state', 'Memuat data…'));
+    try {
+      const data = await api(meta.endpoint);
+      const items = Array.isArray(data.items) ? data.items : [];
+      els.serviceBody.replaceChildren();
+
+      if (kind !== 'payslip' && REQUEST_FORMS[kind]) {
+        els.serviceBody.append(buildServiceForm(kind));
+      }
+
+      els.serviceBody.append(
+        el('h3', 'service-section-title', kind === 'payslip' ? 'Slip gaji Anda' : 'Riwayat pengajuan')
+      );
+      els.serviceBody.append(
+        kind === 'payslip' ? renderPayslips(items) : renderRequestList(items, kind)
+      );
+    } catch (error) {
+      if (error.status === 401) {
+        closeService();
+        showLogin();
+        return;
+      }
+      els.serviceBody.replaceChildren(el('p', 'empty-state', error.message));
+    }
+  }
+
+  function openService(kind) {
+    if (!SERVICE_META[kind]) return;
+    activeService = kind;
+    const meta = SERVICE_META[kind];
+    els.serviceEyebrow.textContent = meta.eyebrow;
+    els.serviceTitle.textContent = meta.title;
+    els.serviceBody.replaceChildren(el('p', 'empty-state', 'Memuat data…'));
+    els.serviceModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    renderService(activeService);
+  }
+
+  function closeService() {
+    els.serviceModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  $$('.service-tile').forEach((button) => {
+    button.addEventListener('click', () => openService(button.dataset.service));
+  });
+
+  els.serviceClose.addEventListener('click', closeService);
+  els.serviceModal.addEventListener('click', (event) => {
+    if (event.target === els.serviceModal) closeService();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !els.serviceModal.classList.contains('hidden')) {
+      closeService();
+    }
+  });
 
   /* ------------------------------ Init -------------------------------- */
 
