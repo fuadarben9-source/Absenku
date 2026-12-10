@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 
-const { db, hashPin, verifyPin, getOffice } = require('./src/db');
+const { db, hashPin, verifyPin, getOffice, getSetting, setSetting } = require('./src/db');
 const {
   UPLOAD_DIR,
   httpError,
@@ -312,10 +312,19 @@ function attendanceRowsBetween(from, to) {
 
 /* --------------------------- Google Sheets --------------------------- */
 
+const SHEETS_URL_KEY = 'sheets_webhook_url';
+const SHEETS_TOKEN_KEY = 'sheets_webhook_token';
+
 function sheetsConfig() {
+  const savedUrl = getSetting(SHEETS_URL_KEY, '') || '';
+  const savedToken = getSetting(SHEETS_TOKEN_KEY, '') || '';
+  const envUrl = String(process.env.SHEETS_WEBHOOK_URL || '').trim();
   return {
-    url: String(process.env.SHEETS_WEBHOOK_URL || '').trim(),
-    token: String(process.env.SHEETS_WEBHOOK_TOKEN || ''),
+    url: String(savedUrl || envUrl || '').trim(),
+    token: String(savedToken || process.env.SHEETS_WEBHOOK_TOKEN || ''),
+    source: savedUrl ? 'panel' : envUrl ? 'secret' : 'none',
+    savedUrl: String(savedUrl || ''),
+    hasSavedToken: Boolean(savedToken),
   };
 }
 
@@ -340,6 +349,10 @@ function buildSheetsPayload(from, to, origin) {
       group.out?.distance_m ?? '',
       group.in?.accuracy ?? '',
       group.out?.accuracy ?? '',
+      group.in?.lat ?? '',
+      group.in?.lng ?? '',
+      group.out?.lat ?? '',
+      group.out?.lng ?? '',
       group.in?.photo ? origin + group.in.photo : '',
       group.out?.photo ? origin + group.out.photo : '',
     ]),
@@ -397,6 +410,75 @@ function parseTimeSetting(value, label) {
     throw httpError(400, `${label} harus berformat HH:MM.`);
   }
   return value;
+}
+
+function parseDayValue(value, label) {
+  if (!isValidDay(value)) throw httpError(400, `${label} tidak valid.`);
+  return value;
+}
+
+function parsePeriod(value) {
+  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+    throw httpError(400, 'Periode gaji harus berformat YYYY-MM.');
+  }
+  return value;
+}
+
+function parseMoney(value, label) {
+  const num = Math.round(Number(value) || 0);
+  if (!Number.isFinite(num) || num < 0 || num > 1000000000000) {
+    throw httpError(400, `${label} tidak valid.`);
+  }
+  return num;
+}
+
+function parseText(value, label, { required = false, min = 0, max = 500 } = {}) {
+  const text = String(value ?? '').trim();
+  if (required && text.length < Math.max(1, min)) throw httpError(400, `${label} wajib diisi.`);
+  if (text.length > max) throw httpError(400, `${label} maksimal ${max} karakter.`);
+  return text;
+}
+
+function parseReviewStatus(value) {
+  const status = String(value || '').toLowerCase();
+  if (status === 'all' || status === '') return null;
+  if (!['approved', 'rejected', 'pending'].includes(status)) {
+    throw httpError(400, 'Status persetujuan tidak valid.');
+  }
+  return status;
+}
+
+function parseDateOrder(startDay, endDay) {
+  if (endDay < startDay) throw httpError(400, 'Tanggal selesai tidak boleh sebelum tanggal mulai.');
+  const diff = (Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86400000;
+  if (diff > 366) throw httpError(400, 'Rentang pengajuan maksimal 366 hari.');
+}
+
+function withNetSalary(row) {
+  if (!row) return row;
+  const net =
+    Number(row.base_salary || 0) +
+    Number(row.allowances || 0) +
+    Number(row.overtime_pay || 0) -
+    Number(row.deductions || 0);
+  return { ...row, net_salary: net };
+}
+
+function validatePayslipBody(body) {
+  const employeeId = Number(body?.employee_id);
+  if (!Number.isInteger(employeeId) || employeeId <= 0) {
+    throw httpError(400, 'Karyawan wajib dipilih.');
+  }
+  return {
+    employeeId,
+    period: parsePeriod(body?.period),
+    baseSalary: parseMoney(body?.base_salary, 'Gaji pokok'),
+    allowances: parseMoney(body?.allowances, 'Tunjangan'),
+    overtimePay: parseMoney(body?.overtime_pay, 'Upah lembur'),
+    deductions: parseMoney(body?.deductions, 'Potongan'),
+    note: parseText(body?.note, 'Catatan', { max: 500 }),
+    published: body?.published === false || body?.published === 0 ? 0 : 1,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -579,6 +661,102 @@ app.post('/api/attendance', requireEmployee, (req, res, next) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Layanan karyawan: cuti, lembur, dinas luar, slip gaji               */
+/* ------------------------------------------------------------------ */
+
+app.get('/api/leaves', requireEmployee, (req, res) => {
+  const items = db
+    .prepare('SELECT * FROM leave_requests WHERE employee_id = ? ORDER BY created_at DESC, id DESC')
+    .all(req.employee.id);
+  res.json({ items });
+});
+
+app.post('/api/leaves', requireEmployee, (req, res, next) => {
+  try {
+    const type = ['annual', 'sick', 'permission', 'other'].includes(req.body?.type)
+      ? req.body.type
+      : 'annual';
+    const startDay = parseDayValue(req.body?.start_day, 'Tanggal mulai');
+    const endDay = parseDayValue(req.body?.end_day, 'Tanggal selesai');
+    parseDateOrder(startDay, endDay);
+    const reason = parseText(req.body?.reason, 'Alasan', { required: true, min: 3, max: 500 });
+    const result = db
+      .prepare(
+        `INSERT INTO leave_requests (employee_id, type, start_day, end_day, reason)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(req.employee.id, type, startDay, endDay, reason);
+    const item = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ ok: true, message: 'Pengajuan cuti dikirim.', item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/overtime', requireEmployee, (req, res) => {
+  const items = db
+    .prepare('SELECT * FROM overtime_requests WHERE employee_id = ? ORDER BY created_at DESC, id DESC')
+    .all(req.employee.id);
+  res.json({ items });
+});
+
+app.post('/api/overtime', requireEmployee, (req, res, next) => {
+  try {
+    const day = parseDayValue(req.body?.day, 'Tanggal lembur');
+    const startTime = parseTimeSetting(req.body?.start_time, 'Jam mulai');
+    const endTime = parseTimeSetting(req.body?.end_time, 'Jam selesai');
+    if (endTime <= startTime) throw httpError(400, 'Jam selesai harus setelah jam mulai.');
+    const reason = parseText(req.body?.reason, 'Alasan', { required: true, min: 3, max: 500 });
+    const result = db
+      .prepare(
+        `INSERT INTO overtime_requests (employee_id, day, start_time, end_time, reason)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(req.employee.id, day, startTime, endTime, reason);
+    const item = db.prepare('SELECT * FROM overtime_requests WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ ok: true, message: 'Pengajuan lembur dikirim.', item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/trips', requireEmployee, (req, res) => {
+  const items = db
+    .prepare('SELECT * FROM business_trips WHERE employee_id = ? ORDER BY created_at DESC, id DESC')
+    .all(req.employee.id);
+  res.json({ items });
+});
+
+app.post('/api/trips', requireEmployee, (req, res, next) => {
+  try {
+    const startDay = parseDayValue(req.body?.start_day, 'Tanggal mulai');
+    const endDay = parseDayValue(req.body?.end_day, 'Tanggal selesai');
+    parseDateOrder(startDay, endDay);
+    const destination = parseText(req.body?.destination, 'Tujuan', { required: true, min: 2, max: 120 });
+    const purpose = parseText(req.body?.purpose, 'Keperluan', { required: true, min: 3, max: 500 });
+    const result = db
+      .prepare(
+        `INSERT INTO business_trips (employee_id, start_day, end_day, destination, purpose)
+         VALUES (?, ?, ?, ?, ?)`
+      )
+      .run(req.employee.id, startDay, endDay, destination, purpose);
+    const item = db.prepare('SELECT * FROM business_trips WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ ok: true, message: 'Pengajuan dinas luar dikirim.', item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/payslips', requireEmployee, (req, res) => {
+  const rows = db
+    .prepare(
+      'SELECT * FROM payslips WHERE employee_id = ? AND published = 1 ORDER BY period DESC'
+    )
+    .all(req.employee.id);
+  res.json({ items: rows.map(withNetSalary) });
+});
+
+/* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -688,6 +866,10 @@ app.get('/api/admin/export', requireAdmin, (req, res, next) => {
       'Jarak Keluar (m)',
       'Akurasi Masuk (m)',
       'Akurasi Keluar (m)',
+      'Latitude Masuk',
+      'Longitude Masuk',
+      'Latitude Keluar',
+      'Longitude Keluar',
       'Foto Masuk',
       'Foto Keluar',
     ];
@@ -705,6 +887,10 @@ app.get('/api/admin/export', requireAdmin, (req, res, next) => {
           group.out?.distance_m ?? '',
           group.in?.accuracy ?? '',
           group.out?.accuracy ?? '',
+          group.in?.lat ?? '',
+          group.in?.lng ?? '',
+          group.out?.lat ?? '',
+          group.out?.lng ?? '',
           group.in?.photo ? origin + group.in.photo : '',
           group.out?.photo ? origin + group.out.photo : '',
         ]
@@ -723,8 +909,74 @@ app.get('/api/admin/export', requireAdmin, (req, res, next) => {
 });
 
 app.get('/api/admin/sheets/status', requireAdmin, (req, res) => {
-  const { url } = sheetsConfig();
-  res.json({ configured: Boolean(url) });
+  const config = sheetsConfig();
+  res.json({
+    configured: Boolean(config.url),
+    source: config.source,
+    url: config.savedUrl,
+    token_set: config.hasSavedToken,
+  });
+});
+
+app.get('/api/admin/sheets/settings', requireAdmin, (req, res) => {
+  const config = sheetsConfig();
+  res.json({
+    url: config.savedUrl,
+    token_set: config.hasSavedToken,
+    configured: Boolean(config.url),
+    source: config.source,
+  });
+});
+
+app.put('/api/admin/sheets/settings', requireAdmin, (req, res, next) => {
+  try {
+    if (req.body?.url !== undefined) {
+      const url = String(req.body.url || '').trim();
+      if (url && !/^https:\/\/\S+$/i.test(url)) {
+        throw httpError(400, 'URL webhook harus diawali https://');
+      }
+      if (url.length > 2048) throw httpError(400, 'URL webhook terlalu panjang.');
+      if (url) setSetting(SHEETS_URL_KEY, url);
+      else db.prepare('DELETE FROM settings WHERE key = ?').run(SHEETS_URL_KEY);
+    }
+
+    if (req.body?.token !== undefined && String(req.body.token) !== '') {
+      const token = String(req.body.token).trim();
+      if (token.length > 200) throw httpError(400, 'Token terlalu panjang.');
+      setSetting(SHEETS_TOKEN_KEY, token);
+    }
+
+    if (req.body?.clear_token === true) {
+      db.prepare('DELETE FROM settings WHERE key = ?').run(SHEETS_TOKEN_KEY);
+    }
+
+    const config = sheetsConfig();
+    res.json({
+      ok: true,
+      message: 'Pengaturan Google Sheets disimpan.',
+      url: config.savedUrl,
+      token_set: config.hasSavedToken,
+      configured: Boolean(config.url),
+      source: config.source,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/sheets/test', requireAdmin, async (req, res, next) => {
+  try {
+    const { url, token } = sheetsConfig();
+    if (!url) throw httpError(400, 'URL webhook Google Sheets belum diatur.');
+    const result = await postToSheets(url, token, {
+      source: 'AbsenKu',
+      test: true,
+      rows: [],
+    });
+    res.json({ ok: true, message: 'Koneksi ke Google Sheets berhasil.', result });
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
@@ -733,7 +985,7 @@ app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
     if (!url) {
       throw httpError(
         400,
-        'Sinkronisasi Google Sheets belum diatur. Set SHEETS_WEBHOOK_URL terlebih dahulu.'
+        'Sinkronisasi Google Sheets belum diatur. Buka tab Spreadsheet dan isi URL webhook.'
       );
     }
     const { from, to } = readDateRange(req.query);
@@ -755,6 +1007,234 @@ app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
     });
   } catch (err) {
     return next(err);
+  }
+});
+
+app.get('/api/admin/leaves', requireAdmin, (req, res, next) => {
+  try {
+    const rawStatus = String(req.query.status || '').trim();
+    const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+    const where = status ? 'WHERE l.status = ?' : '';
+    const params = status ? [status] : [];
+    const items = db
+      .prepare(
+        `SELECT l.*, e.nip AS employee_nip, e.name AS employee_name
+         FROM leave_requests l
+         JOIN employees e ON e.id = l.employee_id
+         ${where}
+         ORDER BY CASE l.status WHEN 'pending' THEN 0 ELSE 1 END, l.created_at DESC, l.id DESC`
+      )
+      .all(...params);
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/leaves/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+    if (!row) throw httpError(404, 'Pengajuan cuti tidak ditemukan.');
+    const status = parseReviewStatus(req.body?.status);
+    const note = parseText(req.body?.admin_note, 'Catatan admin', { max: 500 });
+    db.prepare(
+      `UPDATE leave_requests
+       SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+       WHERE id = ?`
+    ).run(status, note, req.admin.username, id);
+    res.json({ ok: true, message: 'Status cuti diperbarui.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/overtime', requireAdmin, (req, res, next) => {
+  try {
+    const rawStatus = String(req.query.status || '').trim();
+    const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+    const where = status ? 'WHERE o.status = ?' : '';
+    const params = status ? [status] : [];
+    const items = db
+      .prepare(
+        `SELECT o.*, e.nip AS employee_nip, e.name AS employee_name
+         FROM overtime_requests o
+         JOIN employees e ON e.id = o.employee_id
+         ${where}
+         ORDER BY CASE o.status WHEN 'pending' THEN 0 ELSE 1 END, o.created_at DESC, o.id DESC`
+      )
+      .all(...params);
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/overtime/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM overtime_requests WHERE id = ?').get(id);
+    if (!row) throw httpError(404, 'Pengajuan lembur tidak ditemukan.');
+    const status = parseReviewStatus(req.body?.status);
+    const note = parseText(req.body?.admin_note, 'Catatan admin', { max: 500 });
+    db.prepare(
+      `UPDATE overtime_requests
+       SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+       WHERE id = ?`
+    ).run(status, note, req.admin.username, id);
+    res.json({ ok: true, message: 'Status lembur diperbarui.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/trips', requireAdmin, (req, res, next) => {
+  try {
+    const rawStatus = String(req.query.status || '').trim();
+    const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+    const where = status ? 'WHERE t.status = ?' : '';
+    const params = status ? [status] : [];
+    const items = db
+      .prepare(
+        `SELECT t.*, e.nip AS employee_nip, e.name AS employee_name
+         FROM business_trips t
+         JOIN employees e ON e.id = t.employee_id
+         ${where}
+         ORDER BY CASE t.status WHEN 'pending' THEN 0 ELSE 1 END, t.created_at DESC, t.id DESC`
+      )
+      .all(...params);
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/trips/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM business_trips WHERE id = ?').get(id);
+    if (!row) throw httpError(404, 'Pengajuan dinas luar tidak ditemukan.');
+    const status = parseReviewStatus(req.body?.status);
+    const note = parseText(req.body?.admin_note, 'Catatan admin', { max: 500 });
+    db.prepare(
+      `UPDATE business_trips
+       SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+       WHERE id = ?`
+    ).run(status, note, req.admin.username, id);
+    res.json({ ok: true, message: 'Status dinas luar diperbarui.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/admin/payslips', requireAdmin, (req, res, next) => {
+  try {
+    const period = req.query.period ? parsePeriod(req.query.period) : null;
+    const employeeId = req.query.employee_id ? Number(req.query.employee_id) : null;
+    const clauses = [];
+    const params = [];
+    if (period) {
+      clauses.push('p.period = ?');
+      params.push(period);
+    }
+    if (employeeId) {
+      clauses.push('p.employee_id = ?');
+      params.push(employeeId);
+    }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = db
+      .prepare(
+        `SELECT p.*, e.nip AS employee_nip, e.name AS employee_name
+         FROM payslips p
+         JOIN employees e ON e.id = p.employee_id
+         ${where}
+         ORDER BY p.period DESC, e.name ASC`
+      )
+      .all(...params);
+    res.json({ items: rows.map(withNetSalary) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/admin/payslips', requireAdmin, (req, res, next) => {
+  try {
+    const data = validatePayslipBody(req.body);
+    const employee = db.prepare('SELECT id FROM employees WHERE id = ?').get(data.employeeId);
+    if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+    const existing = db
+      .prepare('SELECT id FROM payslips WHERE employee_id = ? AND period = ?')
+      .get(data.employeeId, data.period);
+    if (existing) throw httpError(409, 'Slip gaji periode ini sudah ada. Gunakan tombol Edit.');
+
+    const result = db
+      .prepare(
+        `INSERT INTO payslips
+           (employee_id, period, base_salary, allowances, overtime_pay, deductions, note, published)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        data.employeeId,
+        data.period,
+        data.baseSalary,
+        data.allowances,
+        data.overtimePay,
+        data.deductions,
+        data.note,
+        data.published
+      );
+    const item = db.prepare('SELECT * FROM payslips WHERE id = ?').get(result.lastInsertRowid);
+    res.status(201).json({ ok: true, message: 'Slip gaji disimpan.', item: withNetSalary(item) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.put('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
+    if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
+    const data = validatePayslipBody(req.body);
+    const employee = db.prepare('SELECT id FROM employees WHERE id = ?').get(data.employeeId);
+    if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+    const duplicate = db
+      .prepare('SELECT id FROM payslips WHERE employee_id = ? AND period = ? AND id != ?')
+      .get(data.employeeId, data.period, id);
+    if (duplicate) throw httpError(409, 'Slip gaji periode ini sudah ada untuk karyawan tersebut.');
+
+    db.prepare(
+      `UPDATE payslips
+       SET employee_id = ?, period = ?, base_salary = ?, allowances = ?, overtime_pay = ?,
+           deductions = ?, note = ?, published = ?
+       WHERE id = ?`
+    ).run(
+      data.employeeId,
+      data.period,
+      data.baseSalary,
+      data.allowances,
+      data.overtimePay,
+      data.deductions,
+      data.note,
+      data.published,
+      id
+    );
+    const item = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
+    res.json({ ok: true, message: 'Slip gaji diperbarui.', item: withNetSalary(item) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.delete('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
+    if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
+    db.prepare('DELETE FROM payslips WHERE id = ?').run(id);
+    res.json({ ok: true, message: 'Slip gaji dihapus.' });
+  } catch (err) {
+    next(err);
   }
 });
 

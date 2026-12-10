@@ -80,11 +80,6 @@
     submitAbsen: $('#submitAbsen'),
     reviewPhoto: $('#reviewPhoto'),
     reviewGeo: $('#reviewGeo'),
-    serviceModal: $('#serviceModal'),
-    serviceClose: $('#serviceClose'),
-    serviceEyebrow: $('#serviceEyebrow'),
-    serviceTitle: $('#serviceTitle'),
-    serviceBody: $('#serviceBody'),
   };
 
   /* ------------------------------ Helper ------------------------------ */
@@ -995,7 +990,7 @@
     },
   };
 
-  function buildServiceForm(kind) {
+  function buildServiceForm(kind, onDone) {
     const config = REQUEST_FORMS[kind];
     const form = el('form', 'request-form');
     const today = serverToday();
@@ -1033,29 +1028,31 @@
     actions.append(el('span'), submit);
     form.append(error, actions);
 
-    form.addEventListener('submit', async (event) => {
+        form.addEventListener('submit', async (event) => {
       event.preventDefault();
       error.classList.add('hidden');
       const data = Object.fromEntries(new FormData(form).entries());
       submit.disabled = true;
-      submit.textContent = 'Mengirim…';
+      submit.textContent = 'Mengirim...';
       try {
         const result = await api(SERVICE_META[kind].endpoint, { method: 'POST', body: data });
         toast(result.message || 'Pengajuan dikirim.', 'success');
-        await renderService(kind);
+        form.reset();
+        form.querySelectorAll('input[type="date"]').forEach((inp) => { if (!inp.value) inp.value = serverToday(); });
+        if (typeof onDone === 'function') await onDone();
+        else if (typeof loadServicePage === 'function') await loadServicePage(kind);
       } catch (err) {
         if (err.status === 401) {
-          closeService();
           showLogin();
           return;
         }
         error.textContent = err.message;
         error.classList.remove('hidden');
+      } finally {
         submit.disabled = false;
         submit.textContent = config.submit;
       }
     });
-
     return form;
   }
 
@@ -1131,64 +1128,79 @@
     return wrap;
   }
 
-  async function renderService(kind) {
+  /* ------------------------------ Pages / Navigation ----------------------------- */
+  const menuButtons = $$('.app-menu-item[data-menu]');
+  const appPages = $$('.app-page[data-page]');
+
+  function setActiveMenu(name) {
+    menuButtons.forEach((btn) => btn.classList.toggle('is-active', btn.dataset.menu === name));
+  }
+
+  function showPage(name) {
+    appPages.forEach((page) => page.classList.toggle('hidden', page.dataset.page !== name));
+    setActiveMenu(name);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (name !== 'attendance') loadServicePage(name);
+  }
+
+  menuButtons.forEach((btn) => {
+    btn.addEventListener('click', () => showPage(btn.dataset.menu));
+  });
+
+  $$('.service-tile[data-service]').forEach((button) => {
+    button.addEventListener('click', () => showPage(button.dataset.service));
+  });
+
+  $$('[data-back]').forEach((btn) => {
+    btn.addEventListener('click', () => showPage(btn.dataset.back || 'attendance'));
+  });
+
+  function openService(kind) { showPage(kind); }
+  function closeService() { /* pages replace modal */ }
+
+  function setStats(kind, items) {
+    const total = items.length;
+    const pending = items.filter((i) => i.status === 'pending').length;
+    const approved = items.filter((i) => i.status === 'approved').length;
+    const rejected = items.filter((i) => i.status === 'rejected').length;
+    const map = { total, pending, approved, rejected };
+    for (const [k, v] of Object.entries(map)) {
+      const node = document.getElementById(kind + 'Stat' + k.charAt(0).toUpperCase() + k.slice(1));
+      if (node) node.textContent = String(v);
+    }
+  }
+
+  async function loadServicePage(kind) {
     const meta = SERVICE_META[kind];
-    els.serviceBody.replaceChildren(el('p', 'empty-state', 'Memuat data…'));
+    if (!meta) return;
+    const list = document.getElementById(kind + 'List');
+    if (list) list.replaceChildren(el('p', 'empty-state', 'Memuat data...'));
     try {
       const data = await api(meta.endpoint);
       const items = Array.isArray(data.items) ? data.items : [];
-      els.serviceBody.replaceChildren();
-
-      if (kind !== 'payslip' && REQUEST_FORMS[kind]) {
-        els.serviceBody.append(buildServiceForm(kind));
+      if (kind === 'payslip') {
+        const total = document.getElementById('payslipStatTotal');
+        const latest = document.getElementById('payslipStatLatest');
+        if (total) total.textContent = String(items.length);
+        if (latest) latest.textContent = items[0] ? formatPeriod(items[0].period) : '-';
+        if (list) list.replaceChildren(renderPayslips(items));
+      } else {
+        setStats(kind, items);
+        const formWrap = document.getElementById(kind + 'FormWrap');
+        if (formWrap) formWrap.replaceChildren(buildServiceForm(kind, () => loadServicePage(kind)));
+        if (list) list.replaceChildren(renderRequestList(items, kind));
       }
-
-      els.serviceBody.append(
-        el('h3', 'service-section-title', kind === 'payslip' ? 'Slip gaji Anda' : 'Riwayat pengajuan')
-      );
-      els.serviceBody.append(
-        kind === 'payslip' ? renderPayslips(items) : renderRequestList(items, kind)
-      );
     } catch (error) {
-      if (error.status === 401) {
-        closeService();
-        showLogin();
-        return;
-      }
-      els.serviceBody.replaceChildren(el('p', 'empty-state', error.message));
+      if (error.status === 401) { showLogin(); return; }
+      if (list) list.replaceChildren(el('p', 'empty-state', error.message));
     }
   }
 
-  function openService(kind) {
-    if (!SERVICE_META[kind]) return;
-    activeService = kind;
-    const meta = SERVICE_META[kind];
-    els.serviceEyebrow.textContent = meta.eyebrow;
-    els.serviceTitle.textContent = meta.title;
-    els.serviceBody.replaceChildren(el('p', 'empty-state', 'Memuat data…'));
-    els.serviceModal.classList.remove('hidden');
-    document.body.style.overflow = 'hidden';
-    renderService(activeService);
+  const refreshMap = { leave:'leave', overtime:'overtime', trip:'trip', payslip:'payslip' };
+  for (const [id, kind] of Object.entries(refreshMap)) {
+    const btn = document.getElementById(id + 'Refresh');
+    if (btn) btn.addEventListener('click', () => loadServicePage(kind));
   }
-
-  function closeService() {
-    els.serviceModal.classList.add('hidden');
-    document.body.style.overflow = '';
-  }
-
-  $$('.service-tile').forEach((button) => {
-    button.addEventListener('click', () => openService(button.dataset.service));
-  });
-
-  els.serviceClose.addEventListener('click', closeService);
-  els.serviceModal.addEventListener('click', (event) => {
-    if (event.target === els.serviceModal) closeService();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !els.serviceModal.classList.contains('hidden')) {
-      closeService();
-    }
-  });
 
   /* ------------------------------ Init -------------------------------- */
 

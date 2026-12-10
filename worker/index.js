@@ -28,6 +28,8 @@ import {
   first,
   run,
   getOffice,
+  getSetting,
+  setSetting,
   ensureReady,
 } from './db.js';
 
@@ -136,6 +138,52 @@ function parseTimeSetting(value, label) {
     throw httpError(400, `${label} harus berformat HH:MM.`);
   }
   return value;
+}
+
+function parseDayValue(value, label) {
+  if (!isValidDay(value)) throw httpError(400, `${label} tidak valid.`);
+  return value;
+}
+
+function parsePeriod(value) {
+  if (typeof value !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) {
+    throw httpError(400, 'Periode gaji harus berformat YYYY-MM.');
+  }
+  return value;
+}
+
+function parseMoney(value, label) {
+  const num = Math.round(Number(value) || 0);
+  if (!Number.isFinite(num) || num < 0 || num > 1_000_000_000_000) {
+    throw httpError(400, `${label} tidak valid.`);
+  }
+  return num;
+}
+
+function parseText(value, label, { required = false, min = 0, max = 500 } = {}) {
+  const text = String(value ?? '').trim();
+  if (required && text.length < Math.max(1, min)) {
+    throw httpError(400, `${label} wajib diisi.`);
+  }
+  if (text.length > max) throw httpError(400, `${label} maksimal ${max} karakter.`);
+  return text;
+}
+
+function parseReviewStatus(value) {
+  const status = String(value || '').toLowerCase();
+  if (status === 'all' || status === '') return null;
+  if (!['approved', 'rejected', 'pending'].includes(status)) {
+    throw httpError(400, 'Status persetujuan tidak valid.');
+  }
+  return status;
+}
+
+function parseDateOrder(startDay, endDay) {
+  if (endDay < startDay) {
+    throw httpError(400, 'Tanggal selesai tidak boleh sebelum tanggal mulai.');
+  }
+  const diff = (Date.parse(`${endDay}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86400000;
+  if (diff > 366) throw httpError(400, 'Rentang pengajuan maksimal 366 hari.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,10 +414,26 @@ async function attendanceRowsBetween(env, from, to) {
 
 /* --------------------------- Google Sheets --------------------------- */
 
-function sheetsConfig(env) {
+function sheetsConfigKeys() {
   return {
-    url: String(env.SHEETS_WEBHOOK_URL || '').trim(),
-    token: String(env.SHEETS_WEBHOOK_TOKEN || ''),
+    urlKey: 'sheets_webhook_url',
+    tokenKey: 'sheets_webhook_token',
+  };
+}
+
+async function sheetsConfig(env) {
+  const { urlKey, tokenKey } = sheetsConfigKeys();
+  const savedUrl = await getSetting(env, urlKey, '');
+  const savedToken = await getSetting(env, tokenKey, '');
+  const envUrl = String(env.SHEETS_WEBHOOK_URL || '').trim();
+  const url = String(savedUrl || envUrl || '').trim();
+  const token = String(savedToken || env.SHEETS_WEBHOOK_TOKEN || '');
+  return {
+    url,
+    token,
+    source: savedUrl ? 'panel' : envUrl ? 'secret' : 'none',
+    savedUrl: String(savedUrl || ''),
+    hasSavedToken: Boolean(savedToken),
   };
 }
 
@@ -394,6 +458,10 @@ async function buildSheetsPayload(env, from, to, origin) {
       group.out?.distance_m ?? '',
       group.in?.accuracy ?? '',
       group.out?.accuracy ?? '',
+      group.in?.lat ?? '',
+      group.in?.lng ?? '',
+      group.out?.lat ?? '',
+      group.out?.lng ?? '',
       group.in?.photo ? origin + group.in.photo : '',
       group.out?.photo ? origin + group.out.photo : '',
     ]),
@@ -426,7 +494,7 @@ async function postToSheets(url, token, payload) {
 
 async function syncRangeToSheets(env, from, to, origin) {
   try {
-    const { url, token } = sheetsConfig(env);
+    const { url, token } = await sheetsConfig(env);
     if (!url) return null;
     const payload = await buildSheetsPayload(env, from, to, origin);
     if (!payload.rows.length) return { ok: true, rows: 0 };
@@ -650,6 +718,144 @@ app.post('/api/attendance', requireEmployee, async (c) => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Layanan karyawan: cuti, lembur, dinas luar, slip gaji               */
+/* ------------------------------------------------------------------ */
+
+function withNetSalary(row) {
+  if (!row) return row;
+  const net =
+    Number(row.base_salary || 0) +
+    Number(row.allowances || 0) +
+    Number(row.overtime_pay || 0) -
+    Number(row.deductions || 0);
+  return { ...row, net_salary: net };
+}
+
+app.get('/api/leaves', requireEmployee, async (c) => {
+  const items = await all(
+    c.env,
+    'SELECT * FROM leave_requests WHERE employee_id = ? ORDER BY created_at DESC, id DESC',
+    c.get('employee').id
+  );
+  return c.json({ items });
+});
+
+app.post('/api/leaves', requireEmployee, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const type = ['annual', 'sick', 'permission', 'other'].includes(body?.type)
+    ? body.type
+    : 'annual';
+  const startDay = parseDayValue(body?.start_day, 'Tanggal mulai');
+  const endDay = parseDayValue(body?.end_day, 'Tanggal selesai');
+  parseDateOrder(startDay, endDay);
+  const reason = parseText(body?.reason, 'Alasan', { required: true, min: 3, max: 500 });
+
+  await run(
+    c.env,
+    `INSERT INTO leave_requests (employee_id, type, start_day, end_day, reason)
+     VALUES (?, ?, ?, ?, ?)`,
+    c.get('employee').id,
+    type,
+    startDay,
+    endDay,
+    reason
+  );
+  const item = await first(
+    c.env,
+    'SELECT * FROM leave_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 1',
+    c.get('employee').id
+  );
+  return c.json({ ok: true, message: 'Pengajuan cuti dikirim.', item }, 201);
+});
+
+app.get('/api/overtime', requireEmployee, async (c) => {
+  const items = await all(
+    c.env,
+    'SELECT * FROM overtime_requests WHERE employee_id = ? ORDER BY created_at DESC, id DESC',
+    c.get('employee').id
+  );
+  return c.json({ items });
+});
+
+app.post('/api/overtime', requireEmployee, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const day = parseDayValue(body?.day, 'Tanggal lembur');
+  const startTime = parseTimeSetting(body?.start_time, 'Jam mulai');
+  const endTime = parseTimeSetting(body?.end_time, 'Jam selesai');
+  if (endTime <= startTime) throw httpError(400, 'Jam selesai harus setelah jam mulai.');
+  const reason = parseText(body?.reason, 'Alasan', { required: true, min: 3, max: 500 });
+
+  await run(
+    c.env,
+    `INSERT INTO overtime_requests (employee_id, day, start_time, end_time, reason)
+     VALUES (?, ?, ?, ?, ?)`,
+    c.get('employee').id,
+    day,
+    startTime,
+    endTime,
+    reason
+  );
+  const item = await first(
+    c.env,
+    'SELECT * FROM overtime_requests WHERE employee_id = ? ORDER BY id DESC LIMIT 1',
+    c.get('employee').id
+  );
+  return c.json({ ok: true, message: 'Pengajuan lembur dikirim.', item }, 201);
+});
+
+app.get('/api/trips', requireEmployee, async (c) => {
+  const items = await all(
+    c.env,
+    'SELECT * FROM business_trips WHERE employee_id = ? ORDER BY created_at DESC, id DESC',
+    c.get('employee').id
+  );
+  return c.json({ items });
+});
+
+app.post('/api/trips', requireEmployee, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const startDay = parseDayValue(body?.start_day, 'Tanggal mulai');
+  const endDay = parseDayValue(body?.end_day, 'Tanggal selesai');
+  parseDateOrder(startDay, endDay);
+  const destination = parseText(body?.destination, 'Tujuan', {
+    required: true,
+    min: 2,
+    max: 120,
+  });
+  const purpose = parseText(body?.purpose, 'Keperluan', {
+    required: true,
+    min: 3,
+    max: 500,
+  });
+
+  await run(
+    c.env,
+    `INSERT INTO business_trips (employee_id, start_day, end_day, destination, purpose)
+     VALUES (?, ?, ?, ?, ?)`,
+    c.get('employee').id,
+    startDay,
+    endDay,
+    destination,
+    purpose
+  );
+  const item = await first(
+    c.env,
+    'SELECT * FROM business_trips WHERE employee_id = ? ORDER BY id DESC LIMIT 1',
+    c.get('employee').id
+  );
+  return c.json({ ok: true, message: 'Pengajuan dinas luar dikirim.', item }, 201);
+});
+
+app.get('/api/payslips', requireEmployee, async (c) => {
+  const rows = await all(
+    c.env,
+    'SELECT * FROM payslips WHERE employee_id = ? AND published = 1 ORDER BY period DESC',
+    c.get('employee').id
+  );
+  return c.json({ items: rows.map(withNetSalary) });
+});
+
+/* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -752,6 +958,10 @@ app.get('/api/admin/export', requireAdmin, async (c) => {
     'Jarak Keluar (m)',
     'Akurasi Masuk (m)',
     'Akurasi Keluar (m)',
+    'Latitude Masuk',
+    'Longitude Masuk',
+    'Latitude Keluar',
+    'Longitude Keluar',
     'Foto Masuk',
     'Foto Keluar',
   ];
@@ -769,6 +979,10 @@ app.get('/api/admin/export', requireAdmin, async (c) => {
         group.out?.distance_m ?? '',
         group.in?.accuracy ?? '',
         group.out?.accuracy ?? '',
+        group.in?.lat ?? '',
+        group.in?.lng ?? '',
+        group.out?.lat ?? '',
+        group.out?.lng ?? '',
         group.in?.photo ? origin + group.in.photo : '',
         group.out?.photo ? origin + group.out.photo : '',
       ]
@@ -786,17 +1000,82 @@ app.get('/api/admin/export', requireAdmin, async (c) => {
   });
 });
 
-app.get('/api/admin/sheets/status', requireAdmin, (c) => {
-  const { url } = sheetsConfig(c.env);
-  return c.json({ configured: Boolean(url) });
+app.get('/api/admin/sheets/status', requireAdmin, async (c) => {
+  const config = await sheetsConfig(c.env);
+  return c.json({
+    configured: Boolean(config.url),
+    source: config.source,
+    url: config.savedUrl,
+    token_set: config.hasSavedToken,
+  });
+});
+
+app.get('/api/admin/sheets/settings', requireAdmin, async (c) => {
+  const config = await sheetsConfig(c.env);
+  return c.json({
+    url: config.savedUrl,
+    token_set: config.hasSavedToken,
+    configured: Boolean(config.url),
+    source: config.source,
+  });
+});
+
+app.put('/api/admin/sheets/settings', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const { urlKey, tokenKey } = sheetsConfigKeys();
+
+  if (body?.url !== undefined) {
+    const url = String(body.url || '').trim();
+    if (url && !/^https:\/\/\S+$/i.test(url)) {
+      throw httpError(400, 'URL webhook harus diawali https://');
+    }
+    if (url.length > 2048) throw httpError(400, 'URL webhook terlalu panjang.');
+    if (url) await setSetting(c.env, urlKey, url);
+    else await run(c.env, 'DELETE FROM settings WHERE key = ?', urlKey);
+  }
+
+  if (body?.token !== undefined && String(body.token) !== '') {
+    const token = String(body.token).trim();
+    if (token.length > 200) throw httpError(400, 'Token terlalu panjang.');
+    await setSetting(c.env, tokenKey, token);
+  }
+
+  if (body?.clear_token === true) {
+    await run(c.env, 'DELETE FROM settings WHERE key = ?', tokenKey);
+  }
+
+  const config = await sheetsConfig(c.env);
+  return c.json({
+    ok: true,
+    message: 'Pengaturan Google Sheets disimpan.',
+    url: config.savedUrl,
+    token_set: config.hasSavedToken,
+    configured: Boolean(config.url),
+    source: config.source,
+  });
+});
+
+app.post('/api/admin/sheets/test', requireAdmin, async (c) => {
+  const { url, token } = await sheetsConfig(c.env);
+  if (!url) throw httpError(400, 'URL webhook Google Sheets belum diatur.');
+  try {
+    const result = await postToSheets(url, token, {
+      source: 'AbsenKu',
+      test: true,
+      rows: [],
+    });
+    return c.json({ ok: true, message: 'Koneksi ke Google Sheets berhasil.', result });
+  } catch (error) {
+    throw httpError(502, error.message || 'Gagal menghubungi Google Sheets.');
+  }
 });
 
 app.post('/api/admin/sync-sheets', requireAdmin, async (c) => {
-  const { url, token } = sheetsConfig(c.env);
+  const { url, token } = await sheetsConfig(c.env);
   if (!url) {
     throw httpError(
       400,
-      'Sinkronisasi Google Sheets belum diatur. Set secret SHEETS_WEBHOOK_URL terlebih dahulu.'
+      'Sinkronisasi Google Sheets belum diatur. Buka tab Spreadsheet dan isi URL webhook.'
     );
   }
   const { from, to } = await readDateRange(c.env, c.req.query());
@@ -816,6 +1095,248 @@ app.post('/api/admin/sync-sheets', requireAdmin, async (c) => {
     message: `${payload.rows.length} baris disinkronkan ke Google Sheets.`,
     result,
   });
+});
+
+app.get('/api/admin/leaves', requireAdmin, async (c) => {
+  const rawStatus = String(c.req.query('status') || '').trim();
+  const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+  const params = [];
+  let where = '';
+  if (status) {
+    where = 'WHERE l.status = ?';
+    params.push(status);
+  }
+  const items = await all(
+    c.env,
+    `SELECT l.*, e.nip AS employee_nip, e.name AS employee_name
+     FROM leave_requests l
+     JOIN employees e ON e.id = l.employee_id
+     ${where}
+     ORDER BY CASE l.status WHEN 'pending' THEN 0 ELSE 1 END, l.created_at DESC, l.id DESC`,
+    ...params
+  );
+  return c.json({ items });
+});
+
+app.put('/api/admin/leaves/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await first(c.env, 'SELECT * FROM leave_requests WHERE id = ?', id);
+  if (!row) throw httpError(404, 'Pengajuan cuti tidak ditemukan.');
+  const body = await c.req.json().catch(() => ({}));
+  const status = parseReviewStatus(body?.status);
+  const note = parseText(body?.admin_note, 'Catatan admin', { max: 500 });
+  await run(
+    c.env,
+    `UPDATE leave_requests
+     SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+     WHERE id = ?`,
+    status,
+    note,
+    c.get('admin').username,
+    id
+  );
+  return c.json({ ok: true, message: 'Status cuti diperbarui.' });
+});
+
+app.get('/api/admin/overtime', requireAdmin, async (c) => {
+  const rawStatus = String(c.req.query('status') || '').trim();
+  const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+  const params = [];
+  let where = '';
+  if (status) {
+    where = 'WHERE o.status = ?';
+    params.push(status);
+  }
+  const items = await all(
+    c.env,
+    `SELECT o.*, e.nip AS employee_nip, e.name AS employee_name
+     FROM overtime_requests o
+     JOIN employees e ON e.id = o.employee_id
+     ${where}
+     ORDER BY CASE o.status WHEN 'pending' THEN 0 ELSE 1 END, o.created_at DESC, o.id DESC`,
+    ...params
+  );
+  return c.json({ items });
+});
+
+app.put('/api/admin/overtime/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await first(c.env, 'SELECT * FROM overtime_requests WHERE id = ?', id);
+  if (!row) throw httpError(404, 'Pengajuan lembur tidak ditemukan.');
+  const body = await c.req.json().catch(() => ({}));
+  const status = parseReviewStatus(body?.status);
+  const note = parseText(body?.admin_note, 'Catatan admin', { max: 500 });
+  await run(
+    c.env,
+    `UPDATE overtime_requests
+     SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+     WHERE id = ?`,
+    status,
+    note,
+    c.get('admin').username,
+    id
+  );
+  return c.json({ ok: true, message: 'Status lembur diperbarui.' });
+});
+
+app.get('/api/admin/trips', requireAdmin, async (c) => {
+  const rawStatus = String(c.req.query('status') || '').trim();
+  const status = rawStatus ? parseReviewStatus(rawStatus) : null;
+  const params = [];
+  let where = '';
+  if (status) {
+    where = 'WHERE t.status = ?';
+    params.push(status);
+  }
+  const items = await all(
+    c.env,
+    `SELECT t.*, e.nip AS employee_nip, e.name AS employee_name
+     FROM business_trips t
+     JOIN employees e ON e.id = t.employee_id
+     ${where}
+     ORDER BY CASE t.status WHEN 'pending' THEN 0 ELSE 1 END, t.created_at DESC, t.id DESC`,
+    ...params
+  );
+  return c.json({ items });
+});
+
+app.put('/api/admin/trips/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await first(c.env, 'SELECT * FROM business_trips WHERE id = ?', id);
+  if (!row) throw httpError(404, 'Pengajuan dinas luar tidak ditemukan.');
+  const body = await c.req.json().catch(() => ({}));
+  const status = parseReviewStatus(body?.status);
+  const note = parseText(body?.admin_note, 'Catatan admin', { max: 500 });
+  await run(
+    c.env,
+    `UPDATE business_trips
+     SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
+     WHERE id = ?`,
+    status,
+    note,
+    c.get('admin').username,
+    id
+  );
+  return c.json({ ok: true, message: 'Status dinas luar diperbarui.' });
+});
+
+app.get('/api/admin/payslips', requireAdmin, async (c) => {
+  const period = c.req.query('period') ? parsePeriod(c.req.query('period')) : null;
+  const employeeId = c.req.query('employee_id') ? Number(c.req.query('employee_id')) : null;
+  const clauses = [];
+  const params = [];
+  if (period) {
+    clauses.push('p.period = ?');
+    params.push(period);
+  }
+  if (employeeId) {
+    clauses.push('p.employee_id = ?');
+    params.push(employeeId);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = await all(
+    c.env,
+    `SELECT p.*, e.nip AS employee_nip, e.name AS employee_name
+     FROM payslips p
+     JOIN employees e ON e.id = p.employee_id
+     ${where}
+     ORDER BY p.period DESC, e.name ASC`,
+    ...params
+  );
+  return c.json({ items: rows.map(withNetSalary) });
+});
+
+function validatePayslipBody(body) {
+  const employeeId = Number(body?.employee_id);
+  if (!Number.isInteger(employeeId) || employeeId <= 0) {
+    throw httpError(400, 'Karyawan wajib dipilih.');
+  }
+  return {
+    employeeId,
+    period: parsePeriod(body?.period),
+    baseSalary: parseMoney(body?.base_salary, 'Gaji pokok'),
+    allowances: parseMoney(body?.allowances, 'Tunjangan'),
+    overtimePay: parseMoney(body?.overtime_pay, 'Upah lembur'),
+    deductions: parseMoney(body?.deductions, 'Potongan'),
+    note: parseText(body?.note, 'Catatan', { max: 500 }),
+    published: body?.published === false || body?.published === 0 ? 0 : 1,
+  };
+}
+
+app.post('/api/admin/payslips', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const data = validatePayslipBody(body);
+  const employee = await first(c.env, 'SELECT id FROM employees WHERE id = ?', data.employeeId);
+  if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+  const existing = await first(
+    c.env,
+    'SELECT id FROM payslips WHERE employee_id = ? AND period = ?',
+    data.employeeId,
+    data.period
+  );
+  if (existing) throw httpError(409, 'Slip gaji periode ini sudah ada. Gunakan tombol Edit.');
+
+  const result = await run(
+    c.env,
+    `INSERT INTO payslips
+       (employee_id, period, base_salary, allowances, overtime_pay, deductions, note, published)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    data.employeeId,
+    data.period,
+    data.baseSalary,
+    data.allowances,
+    data.overtimePay,
+    data.deductions,
+    data.note,
+    data.published
+  );
+  const item = await first(c.env, 'SELECT * FROM payslips WHERE id = ?', result.meta.last_row_id);
+  return c.json({ ok: true, message: 'Slip gaji disimpan.', item: withNetSalary(item) }, 201);
+});
+
+app.put('/api/admin/payslips/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await first(c.env, 'SELECT * FROM payslips WHERE id = ?', id);
+  if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
+  const body = await c.req.json().catch(() => ({}));
+  const data = validatePayslipBody(body);
+  const employee = await first(c.env, 'SELECT id FROM employees WHERE id = ?', data.employeeId);
+  if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
+  const duplicate = await first(
+    c.env,
+    'SELECT id FROM payslips WHERE employee_id = ? AND period = ? AND id != ?',
+    data.employeeId,
+    data.period,
+    id
+  );
+  if (duplicate) throw httpError(409, 'Slip gaji periode ini sudah ada untuk karyawan tersebut.');
+
+  await run(
+    c.env,
+    `UPDATE payslips
+     SET employee_id = ?, period = ?, base_salary = ?, allowances = ?, overtime_pay = ?,
+         deductions = ?, note = ?, published = ?
+     WHERE id = ?`,
+    data.employeeId,
+    data.period,
+    data.baseSalary,
+    data.allowances,
+    data.overtimePay,
+    data.deductions,
+    data.note,
+    data.published,
+    id
+  );
+  const item = await first(c.env, 'SELECT * FROM payslips WHERE id = ?', id);
+  return c.json({ ok: true, message: 'Slip gaji diperbarui.', item: withNetSalary(item) });
+});
+
+app.delete('/api/admin/payslips/:id', requireAdmin, async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await first(c.env, 'SELECT * FROM payslips WHERE id = ?', id);
+  if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
+  await run(c.env, 'DELETE FROM payslips WHERE id = ?', id);
+  return c.json({ ok: true, message: 'Slip gaji dihapus.' });
 });
 
 app.get('/api/admin/employees', requireAdmin, async (c) => {

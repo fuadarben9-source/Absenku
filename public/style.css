@@ -2157,3 +2157,203 @@ select:focus {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ============================================================
+   Professional service pages (Absensi/Cuti/Lembur/Dinas/Slip)
+   ============================================================ */
+
+.app-page { display: block; }
+.app-page.hidden { display: none !important; }
+
+.page-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 6px 2px 18px;
+  margin-bottom: 4px;
+}
+.page-hero-copy { max-width: 720px; }
+.page-title {
+  margin: 4px 0 6px;
+  font-size: 28px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #0f172a;
+  font-weight: 800;
+}
+.page-subtitle {
+  margin: 0;
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1.7;
+  max-width: 640px;
+}
+.page-hero-aside {
+  text-align: right;
+  padding: 10px 0;
+  min-width: 180px;
+}
+.page-date-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+.page-clock {
+  display: block;
+  font-size: 28px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #312e81;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.page-date-sub {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+/* Hero tweaks for page layout */
+.attendance-hero { margin-top: 4px; }
+.hero-title {
+  margin: 2px 0 4px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+.hero-sub {
+  margin: 0;
+  font-size: 13px;
+  color: #c7d2fe;
+  line-height: 1.6;
+}
+
+/* Stats row */
+.page-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 18px;
+}
+.pstat {
+  background: #fff;
+  border: 1px solid #e6eaf2;
+  border-radius: 16px;
+  padding: 16px 18px;
+  box-shadow: 0 1px 2px rgba(15,23,42,0.03);
+}
+.pstat-value {
+  display: block;
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+.pstat-value.warn { color: #d97706; }
+.pstat-value.ok { color: #059669; }
+.pstat-value.bad { color: #dc2626; }
+.pstat-label {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #64748b;
+  font-weight: 600;
+}
+.pstat-wide { grid-column: span 1; }
+
+/* Two-column page grid (form + list) */
+.page-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.page-list { min-height: 120px; }
+.page-list .empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  color: #94a3b8;
+  font-size: 13px;
+  background: #f8fafc;
+  border: 1px dashed #e2e8f0;
+  border-radius: 12px;
+}
+
+/* Make request list/cards feel professional */
+.page-list .request-list { display: flex; flex-direction: column; gap: 12px; }
+.page-list .request-item {
+  background: #fbfcfe;
+  border: 1px solid #e8ecf3;
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.page-list .request-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.page-list .request-head strong { color: #0f172a; font-size: 14px; }
+.page-list .request-meta { margin: 0 0 6px; color: #64748b; font-size: 12.5px; }
+.page-list .request-reason, .page-list .request-note { margin: 4px 0 0; color: #475569; font-size: 13px; line-height: 1.65; }
+.page-list .request-note { color: #64748b; font-size: 12.5px; }
+
+/* Payslip list as cards */
+.payslip-list .request-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.payslip-list .payslip-item { background: linear-gradient(180deg,#ffffff 0%,#fbfcff 100%); }
+.payroll-net { font-weight: 800; color: #059669; font-size: 15px; }
+.payroll-details { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 10px 0 0; }
+.payroll-details dt { color: #64748b; font-size: 12.5px; }
+.payroll-details dd { margin: 0; color: #0f172a; font-size: 12.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Form polish inside pages */
+.page-grid .request-form .field { margin-bottom: 12px; }
+.page-grid .request-form .btn-block,
+.page-grid .request-form .modal-actions { margin-top: 8px; }
+
+/* Back button alignment */
+.page-hero .btn { white-space: nowrap; align-self: center; }
+
+/* Responsive */
+@media (max-width: 980px) {
+  .page-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .page-hero { flex-direction: column; align-items: flex-start; }
+  .page-hero-aside { text-align: left; padding-top: 0; min-width: 0; }
+  .page-title { font-size: 24px; }
+  .page-clock { font-size: 24px; }
+  .page-stats { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 420px) {
+  .page-stats { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .pstat { padding: 14px; }
+  .pstat-value { font-size: 22px; }
+}
+
+.tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  vertical-align: middle;
+}
+.tab-badge.hidden { display: none !important; }

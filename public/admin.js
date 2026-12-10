@@ -382,7 +382,11 @@
     if (tab === 'employees') loadEmployees();
     if (tab === 'settings') loadOffice();
     if (tab === 'users') loadAdminUsers();
+    refreshPendingBadges();
   }
+
+  // Auto-refresh badge pending agar pengajuan karyawan cepat terlihat
+  setInterval(() => { if (state.admin) refreshPendingBadges(); }, 30000);
 
   /* ------------------------------ Data absensi ------------------------ */
 
@@ -985,6 +989,22 @@
     }
   }
 
+  /* ------------------------------ Badge pending (sinkron karyawan-admin) -------------------------- */
+
+  async function refreshPendingBadges() {
+    try {
+      const [l, o, t] = await Promise.all([
+        api('/api/admin/leaves?status=pending'),
+        api('/api/admin/overtime?status=pending'),
+        api('/api/admin/trips?status=pending'),
+      ]);
+      const set = (id, n) => { const eln = document.getElementById(id); if(!eln) return; eln.textContent = String(n); eln.classList.toggle('hidden', n <= 0); };
+      set('badgeLeaves', (l.items||[]).length);
+      set('badgeOvertime', (o.items||[]).length);
+      set('badgeTrips', (t.items||[]).length);
+    } catch { /* abaikan */ }
+  }
+
   /* ------------------------------ Layanan: Cuti/Lembur/Dinas -------------------------- */
 
   function statusBadge(status) {
@@ -1025,6 +1045,7 @@
       await api('/api/admin/' + kind + '/' + id, { method:'PUT', body:{ status, admin_note: note.trim() } });
       toast('Status diperbarui.', 'success');
       if (kind==='leaves') loadLeaves(); else if (kind==='overtime') loadOvertime(); else loadTrips();
+      refreshPendingBadges();
     } catch (err) { fail(err); }
   }
 
@@ -1032,8 +1053,9 @@
 
   async function loadLeaves(){
     const status = (els.leaveFilter && els.leaveFilter.value) || 'all';
+    const qs = status && status !== 'all' ? ('?status=' + encodeURIComponent(status)) : '';
     try {
-      const data = await api('/api/admin/leaves?status=' + encodeURIComponent(status));
+      const data = await api('/api/admin/leaves' + qs);
       state.leaves = data.items || [];
       renderLeaves();
     } catch (err) { fail(err); }
@@ -1058,8 +1080,9 @@
 
   async function loadOvertime(){
     const status = (els.overtimeFilter && els.overtimeFilter.value) || 'all';
+    const qs = status && status !== 'all' ? ('?status=' + encodeURIComponent(status)) : '';
     try {
-      const data = await api('/api/admin/overtime?status=' + encodeURIComponent(status));
+      const data = await api('/api/admin/overtime' + qs);
       state.overtime = data.items || [];
       renderOvertime();
     } catch (err) { fail(err); }
@@ -1084,8 +1107,9 @@
 
   async function loadTrips(){
     const status = (els.tripFilter && els.tripFilter.value) || 'all';
+    const qs = status && status !== 'all' ? ('?status=' + encodeURIComponent(status)) : '';
     try {
-      const data = await api('/api/admin/trips?status=' + encodeURIComponent(status));
+      const data = await api('/api/admin/trips' + qs);
       state.trips = data.items || [];
       renderTrips();
     } catch (err) { fail(err); }
