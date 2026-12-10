@@ -381,6 +381,7 @@
     if (tab === 'payslips') loadPayslips();
     if (tab === 'employees') loadEmployees();
     if (tab === 'settings') loadOffice();
+    if (tab === 'chat') startAdminChat(); else stopAdminChat();
     if (tab === 'users') loadAdminUsers();
     refreshPendingBadges();
   }
@@ -989,19 +990,120 @@
     }
   }
 
+  /* ------------------------------ Chat internal -------------------------- */
+  let adminChatLastId = 0;
+  let adminChatTimer = null;
+
+  function renderAdminChat(items, { append = false } = {}) {
+    const wrap = document.getElementById('adminChatMessages');
+    if (!wrap) return;
+    if (!append) wrap.replaceChildren();
+    if (!append && (!items || !items.length)) {
+      wrap.replaceChildren(el('p', 'empty-state', 'Belum ada pesan. Balas pesan karyawan di sini.'));
+      return;
+    }
+    for (const m of items || []) {
+      if (m.id > adminChatLastId) adminChatLastId = m.id;
+      const mine = m.sender_role === 'admin';
+      const row = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin is-mine' : 'is-employee'));
+      const meta = el('div', 'chat-meta');
+      meta.append(el('strong', null, m.sender_name || (mine ? 'Admin' : 'Karyawan')));
+      const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
+      meta.append(el('span', null, time));
+      row.append(meta, el('div', 'chat-bubble', m.body || ''));
+      wrap.append(row);
+    }
+    wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  async function loadAdminChat({ append = false } = {}) {
+    const wrap = document.getElementById('adminChatMessages');
+    if (!wrap) return;
+    try {
+      const qs = append && adminChatLastId ? ('?since_id=' + encodeURIComponent(adminChatLastId)) : '';
+      const data = await api('/api/admin/chat' + qs);
+      const items = Array.isArray(data.items) ? data.items : [];
+      // track newest for badge
+      for (const m of items) { if (m.id > (window.__chatSeenId || 0) && state.tab === 'chat') window.__chatSeenId = m.id; }
+      if (append) { if (items.length) renderAdminChat(items, { append: true }); }
+      else { adminChatLastId = 0; renderAdminChat(items, { append: false }); }
+      // update chat badge (messages from employee not seen)
+      updateChatBadge(items);
+    } catch (err) {
+      if (!append && wrap) wrap.replaceChildren(el('p', 'empty-state', err.message));
+    }
+  }
+
+  function updateChatBadge(items) {
+    const badge = document.getElementById('badgeChat');
+    if (!badge) return;
+    if (state.tab === 'chat') { window.__chatSeenId = adminChatLastId; badge.classList.add('hidden'); badge.textContent = '0'; return; }
+    const seen = window.__chatSeenId || 0;
+    const n = (items || []).filter((m) => m.sender_role === 'employee' && m.id > seen).length;
+    // don't overwrite with 0 if we already have a count from polling; only set when we have fresh items
+    if (items && items.length) { badge.textContent = String(n); badge.classList.toggle('hidden', n <= 0); }
+  }
+
+  async function sendAdminChat() {
+    const input = document.getElementById('adminChatInput');
+    const btn = document.getElementById('adminChatSend');
+    const text = String((input && input.value) || '').trim();
+    if (!text) return;
+    if (btn) btn.disabled = true;
+    try {
+      await api('/api/admin/chat', { method: 'POST', body: { body: text } });
+      if (input) input.value = '';
+      await loadAdminChat({ append: true });
+      window.__chatSeenId = adminChatLastId;
+    } catch (err) { fail(err); }
+    finally { if (btn) btn.disabled = false; if (input) input.focus(); }
+  }
+
+  function startAdminChat() {
+    stopAdminChat();
+    loadAdminChat({ append: false });
+    adminChatTimer = setInterval(() => loadAdminChat({ append: true }), 5000);
+  }
+  function stopAdminChat() { if (adminChatTimer) { clearInterval(adminChatTimer); adminChatTimer = null; } }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('adminChatForm');
+    if (form) form.addEventListener('submit', (e) => { e.preventDefault(); sendAdminChat(); });
+    const ref = document.getElementById('refreshChat');
+    if (ref) ref.addEventListener('click', () => loadAdminChat({ append: false }));
+  });
+  // bind now if DOM already ready
+  const _f = document.getElementById('adminChatForm');
+  if (_f && !_f.__bound) { _f.__bound = true; _f.addEventListener('submit', (e) => { e.preventDefault(); sendAdminChat(); }); }
+  const _r = document.getElementById('refreshChat');
+  if (_r && !_r.__bound) { _r.__bound = true; _r.addEventListener('click', () => loadAdminChat({ append: false })); }
+
   /* ------------------------------ Badge pending (sinkron karyawan-admin) -------------------------- */
 
   async function refreshPendingBadges() {
     try {
-      const [l, o, t] = await Promise.all([
+      const [l, o, t, c] = await Promise.all([
         api('/api/admin/leaves?status=pending'),
         api('/api/admin/overtime?status=pending'),
         api('/api/admin/trips?status=pending'),
+        api('/api/admin/chat'),
       ]);
       const set = (id, n) => { const eln = document.getElementById(id); if(!eln) return; eln.textContent = String(n); eln.classList.toggle('hidden', n <= 0); };
       set('badgeLeaves', (l.items||[]).length);
       set('badgeOvertime', (o.items||[]).length);
       set('badgeTrips', (t.items||[]).length);
+      // chat badge: new employee messages since seen
+      const seen = window.__chatSeenId || 0;
+      const msgs = (c.items||[]);
+      const last = msgs.length ? msgs[msgs.length-1].id : 0;
+      if (!window.__chatSeenIdInit) { window.__chatSeenId = last; window.__chatSeenIdInit = true; }
+      if (state.tab !== 'chat') {
+        const n = msgs.filter(m => m.sender_role === 'employee' && m.id > (window.__chatSeenId||0)).length;
+        set('badgeChat', n);
+      } else {
+        window.__chatSeenId = last;
+        set('badgeChat', 0);
+      }
     } catch { /* abaikan */ }
   }
 

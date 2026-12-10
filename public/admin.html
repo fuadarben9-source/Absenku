@@ -84,6 +84,7 @@
     <button data-tab="overtime">Lembur <span class="tab-badge hidden" id="badgeOvertime">0</span></button>
     <button data-tab="trips">Dinas Luar <span class="tab-badge hidden" id="badgeTrips">0</span></button>
     <button data-tab="payslips">Slip Gaji</button>
+    <button data-tab="chat">Chat <span class="tab-badge hidden" id="badgeChat">0</span></button>
     <button data-tab="employees">Karyawan</button>
     <button data-tab="settings">Pengaturan</button>
     <button data-tab="users" id="tabUsers" class="hidden">Akun Admin</button>
@@ -310,6 +311,27 @@
           <tr><td colspan="9" class="empty-state">Memuat data...</td></tr>
         </tbody>
       </table>
+    </div>
+  </section>
+
+  <!-- Chat -->
+  <section data-panel="chat" class="hidden">
+    <div class="panel-head">
+      <div>
+        <h2>Chat internal</h2>
+        <p>Komunikasi langsung dengan karyawan. Pesan terlihat oleh semua admin.</p>
+      </div>
+      <button id="refreshChat" class="btn btn-secondary btn-sm">Muat ulang</button>
+    </div>
+
+    <div class="card chat-card chat-card-admin">
+      <div class="chat-messages" id="adminChatMessages">
+        <p class="empty-state">Memuat pesan...</p>
+      </div>
+      <form id="adminChatForm" class="chat-form">
+        <input id="adminChatInput" type="text" maxlength="1000" placeholder="Tulis balasan untuk karyawan..." autocomplete="off">
+        <button type="submit" class="btn btn-primary" id="adminChatSend">Kirim</button>
+      </form>
     </div>
   </section>
 

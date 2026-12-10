@@ -1128,6 +1128,81 @@
     return wrap;
   }
 
+  /* ------------------------------ Chat internal ----------------------------- */
+  const chatMessagesEl = document.getElementById('chatMessages');
+  const chatForm = document.getElementById('chatForm');
+  const chatInput = document.getElementById('chatInput');
+  const chatSend = document.getElementById('chatSend');
+  let chatLastId = 0;
+  let chatTimer = null;
+
+  function renderChat(items, { append = false } = {}) {
+    if (!chatMessagesEl) return;
+    if (!append) chatMessagesEl.replaceChildren();
+    if (!append && (!items || !items.length)) {
+      chatMessagesEl.replaceChildren(el('p', 'empty-state', 'Belum ada pesan. Mulai percakapan dengan admin.'));
+      return;
+    }
+    for (const m of items || []) {
+      if (m.id > chatLastId) chatLastId = m.id;
+      const mine = m.sender_role === 'employee' && state.employee && m.sender_name === state.employee.name;
+      const wrap = el('div', 'chat-msg ' + (m.sender_role === 'admin' ? 'is-admin' : 'is-employee') + (mine ? ' is-mine' : ''));
+      const meta = el('div', 'chat-meta');
+      meta.append(el('strong', null, m.sender_role === 'admin' ? (m.sender_name || 'Admin') : (m.sender_name || 'Karyawan')));
+      const time = (m.created_at || '').replace('T', ' ').slice(0, 16);
+      meta.append(el('span', null, time));
+      const bubble = el('div', 'chat-bubble', m.body || '');
+      wrap.append(meta, bubble);
+      chatMessagesEl.append(wrap);
+    }
+    chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
+  }
+
+  async function loadChat({ append = false } = {}) {
+    if (!chatMessagesEl) return;
+    try {
+      const qs = append && chatLastId ? ('?since_id=' + encodeURIComponent(chatLastId)) : '';
+      const data = await api('/api/chat' + qs);
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (append) { if (items.length) renderChat(items, { append: true }); }
+      else { chatLastId = 0; renderChat(items, { append: false }); }
+    } catch (err) {
+      if (err.status === 401) { showLogin(); return; }
+      if (!append) chatMessagesEl.replaceChildren(el('p', 'empty-state', err.message));
+    }
+  }
+
+  async function sendChat(body) {
+    const text = String(body || '').trim();
+    if (!text) return;
+    if (chatSend) chatSend.disabled = true;
+    try {
+      await api('/api/chat', { method: 'POST', body: { body: text } });
+      if (chatInput) chatInput.value = '';
+      await loadChat({ append: true });
+    } catch (err) {
+      if (err.status === 401) { showLogin(); return; }
+      toast(err.message, 'error');
+    } finally {
+      if (chatSend) chatSend.disabled = false;
+      if (chatInput) chatInput.focus();
+    }
+  }
+
+  if (chatForm) {
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendChat(chatInput ? chatInput.value : '');
+    });
+  }
+
+  function startChatPolling() {
+    stopChatPolling();
+    loadChat({ append: false });
+    chatTimer = setInterval(() => loadChat({ append: true }), 5000);
+  }
+  function stopChatPolling() { if (chatTimer) { clearInterval(chatTimer); chatTimer = null; } }
+
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
   const appPages = $$('.app-page[data-page]');
@@ -1140,7 +1215,9 @@
     appPages.forEach((page) => page.classList.toggle('hidden', page.dataset.page !== name));
     setActiveMenu(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (name !== 'attendance') loadServicePage(name);
+    if (name === 'chat') startChatPolling();
+    else stopChatPolling();
+    if (name !== 'attendance' && name !== 'chat') loadServicePage(name);
   }
 
   menuButtons.forEach((btn) => {

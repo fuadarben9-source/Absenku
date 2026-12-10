@@ -756,6 +756,76 @@ app.get('/api/payslips', requireEmployee, (req, res) => {
   res.json({ items: rows.map(withNetSalary) });
 });
 
+
+/* ------------------------------------------------------------------ */
+/* Chat internal                                                       */
+/* ------------------------------------------------------------------ */
+
+function mapChat(row) {
+  return {
+    id: row.id,
+    sender_role: row.sender_role,
+    sender_name: row.sender_name,
+    body: row.body,
+    created_at: row.created_at,
+  };
+}
+
+app.get('/api/chat', requireEmployee, (req, res) => {
+  const sinceId = Number(req.query.since_id || 0);
+  const rows = db
+    .prepare(
+      `SELECT id, sender_role, sender_name, body, created_at
+       FROM chat_messages
+       WHERE id > ?
+       ORDER BY id DESC
+       LIMIT 100`
+    )
+    .all(sinceId);
+  res.json({ items: rows.reverse().map(mapChat) });
+});
+
+app.post('/api/chat', requireEmployee, (req, res, next) => {
+  try {
+    const body = parseText(req.body?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+    const info = db
+      .prepare(
+        `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body)
+         VALUES ('employee', ?, ?, ?)`
+      )
+      .run(req.employee.id, req.employee.name, body);
+    const row = db.prepare('SELECT id, sender_role, sender_name, body, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ ok: true, item: mapChat(row) });
+  } catch (err) { next(err); }
+});
+
+app.get('/api/admin/chat', requireAdmin, (req, res) => {
+  const sinceId = Number(req.query.since_id || 0);
+  const rows = db
+    .prepare(
+      `SELECT id, sender_role, sender_name, body, created_at
+       FROM chat_messages
+       WHERE id > ?
+       ORDER BY id DESC
+       LIMIT 100`
+    )
+    .all(sinceId);
+  res.json({ items: rows.reverse().map(mapChat) });
+});
+
+app.post('/api/admin/chat', requireAdmin, (req, res, next) => {
+  try {
+    const body = parseText(req.body?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+    const info = db
+      .prepare(
+        `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body)
+         VALUES ('admin', ?, ?, ?)`
+      )
+      .run(req.admin.id, req.admin.name || req.admin.username || 'Admin', body);
+    const row = db.prepare('SELECT id, sender_role, sender_name, body, created_at FROM chat_messages WHERE id = ?').get(info.lastInsertRowid);
+    res.status(201).json({ ok: true, item: mapChat(row) });
+  } catch (err) { next(err); }
+});
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */

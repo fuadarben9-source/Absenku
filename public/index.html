@@ -135,6 +135,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><path d="M8 13h8M8 17h5"/></svg>
       <span>Slip Gaji</span>
     </button>
+    <button type="button" class="app-menu-item" data-menu="chat">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Chat</span>
+    </button>
   </nav>
 
   <!-- ===================== PAGE: ABSENSI ===================== -->
@@ -362,6 +366,35 @@
     </section>
   </div>
 
+
+  <!-- ===================== PAGE: CHAT INTERNAL ===================== -->
+  <div class="app-page hidden" data-page="chat">
+    <section class="page-hero">
+      <div class="page-hero-copy">
+        <p class="eyebrow">Komunikasi</p>
+        <h1 class="page-title">Chat Internal</h1>
+        <p class="page-subtitle">Kirim pesan langsung ke admin. Gunakan untuk pertanyaan atau konfirmasi kehadiran/layanan.</p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
+    </section>
+
+    <section class="card chat-card">
+      <div class="card-head">
+        <div>
+          <h3>Ruang obrolan</h3>
+          <p class="muted small">Pesan Anda dapat dilihat oleh admin.</p>
+        </div>
+        <span class="badge badge-neutral" id="chatStatus">Tersambung</span>
+      </div>
+      <div id="chatMessages" class="chat-messages">
+        <p class="empty-state">Memuat pesan...</p>
+      </div>
+      <form id="chatForm" class="chat-form">
+        <input id="chatInput" type="text" maxlength="1000" placeholder="Tulis pesan..." autocomplete="off">
+        <button type="submit" class="btn btn-primary" id="chatSend">Kirim</button>
+      </form>
+    </section>
+  </div>
   <footer class="app-footer">AbsenKu &middot; Data absensi tersimpan aman di server.</footer>
 </main>  <footer class="app-footer">AbsenKu · Data absensi tersimpan di server kantor.</footer>
 </main>

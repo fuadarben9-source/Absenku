@@ -855,6 +855,76 @@ app.get('/api/payslips', requireEmployee, async (c) => {
   return c.json({ items: rows.map(withNetSalary) });
 });
 
+
+/* ------------------------------------------------------------------ */
+/* Chat internal                                                       */
+/* ------------------------------------------------------------------ */
+
+function mapChat(row) {
+  return {
+    id: row.id,
+    sender_role: row.sender_role,
+    sender_name: row.sender_name,
+    body: row.body,
+    created_at: row.created_at,
+  };
+}
+
+app.get('/api/chat', requireEmployee, async (c) => {
+  const sinceId = Number(c.req.query('since_id') || 0);
+  const rows = await all(
+    c.env,
+    `SELECT id, sender_role, sender_name, body, created_at
+     FROM chat_messages
+     WHERE id > ?
+     ORDER BY id DESC
+     LIMIT 100`,
+    sinceId
+  );
+  return c.json({ items: rows.reverse().map(mapChat) });
+});
+
+app.post('/api/chat', requireEmployee, async (c) => {
+  const bodyIn = await c.req.json().catch(() => ({}));
+  const body = parseText(bodyIn?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+  const emp = c.get('employee');
+  await run(
+    c.env,
+    `INSERT INTO chat_messages (sender_role, employee_id, sender_name, body)
+     VALUES ('employee', ?, ?, ?)`,
+    emp.id, emp.name, body
+  );
+  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
+  return c.json({ ok: true, item: mapChat(row) }, 201);
+});
+
+app.get('/api/admin/chat', requireAdmin, async (c) => {
+  const sinceId = Number(c.req.query('since_id') || 0);
+  const rows = await all(
+    c.env,
+    `SELECT id, sender_role, sender_name, body, created_at
+     FROM chat_messages
+     WHERE id > ?
+     ORDER BY id DESC
+     LIMIT 100`,
+    sinceId
+  );
+  return c.json({ items: rows.reverse().map(mapChat) });
+});
+
+app.post('/api/admin/chat', requireAdmin, async (c) => {
+  const bodyIn = await c.req.json().catch(() => ({}));
+  const body = parseText(bodyIn?.body, 'Pesan', { required: true, min: 1, max: 1000 });
+  const admin = c.get('admin');
+  await run(
+    c.env,
+    `INSERT INTO chat_messages (sender_role, admin_id, sender_name, body)
+     VALUES ('admin', ?, ?, ?)`,
+    admin.id, admin.name || admin.username || 'Admin', body
+  );
+  const row = await first(c.env, 'SELECT id, sender_role, sender_name, body, created_at FROM chat_messages ORDER BY id DESC LIMIT 1');
+  return c.json({ ok: true, item: mapChat(row) }, 201);
+});
 /* ------------------------------------------------------------------ */
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
