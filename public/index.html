@@ -507,83 +507,90 @@
       <div class="page-hero-copy">
         <p class="eyebrow">Hiburan</p>
         <h1 class="page-title">Dracin Sub Indo</h1>
-        <p class="page-subtitle">Cari dan tonton drama China subtitle Indonesia dari sumber resmi/legal.</p>
+        <p class="page-subtitle">Tonton drama China gaya feed Melolo: pilih judul, lalu putar episode/trailer sub Indo.</p>
       </div>
       <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
     </section>
 
-    <section class="card dracin-search-card">
-      <div class="card-head">
-        <div>
-          <h3>Cari drama</h3>
-          <p class="muted small">Ketik judul drama, lalu pilih platform untuk menonton.</p>
-        </div>
-      </div>
-      <div class="dracin-search-row">
-        <input id="dracinQuery" type="text" class="dracin-input" placeholder="Contoh: Hidden Love, The Untamed..." maxlength="80">
-        <button type="button" class="btn btn-primary" id="dracinSearchBtn">Cari</button>
-      </div>
-      <div class="dracin-chips" id="dracinChips">
-        <button type="button" class="dracin-chip" data-q="drama china romantis sub indo">Romantis</button>
-        <button type="button" class="dracin-chip" data-q="drama china action sub indo">Action</button>
-        <button type="button" class="dracin-chip" data-q="drama china kerajaan sub indo">Kerajaan</button>
-        <button type="button" class="dracin-chip" data-q="drama china modern sub indo">Modern</button>
-        <button type="button" class="dracin-chip" data-q="drama china terbaru sub indo 2026">Terbaru</button>
-      </div>
-      <div id="dracinPlatformLinks" class="dracin-platform-links"></div>
-    </section>
+    <div class="dracin-shell">
+      <div class="dracin-main">
+        <section class="card dracin-player-card">
+          <div class="dracin-player-top">
+            <div class="dracin-now">
+              <span class="dracin-now-badge">SEDANG DIPUTAR</span>
+              <strong id="dracinNowTitle">Pilih drama untuk mulai</strong>
+              <span id="dracinNowMeta" class="muted small">Episode akan tampil di pemutar</span>
+            </div>
+            <div class="dracin-player-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="dracinOpenYoutube" disabled>Buka di YouTube</button>
+            </div>
+          </div>
+          <div class="dracin-player-wrap dracin-player-wrap-main">
+            <div class="dracin-player-empty" id="dracinPlayerEmpty">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="m10 8 5 3-5 3Z"/></svg>
+              <span>Pilih drama dari daftar, atau tempel link YouTube untuk diputar.</span>
+            </div>
+            <iframe id="dracinPlayer" class="dracin-player hidden" title="Pemutar Dracin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
+          </div>
+          <div class="dracin-manual">
+            <input id="dracinYoutubeUrl" type="text" class="dracin-input" placeholder="Tempel link YouTube (episode/trailer sub Indo)...">
+            <button type="button" class="btn btn-primary" id="dracinPlayBtn">Putar</button>
+          </div>
+        </section>
 
-    <section class="card">
-      <div class="card-head">
-        <div>
-          <h3>Putar video (YouTube)</h3>
-          <p class="muted small">Tempel link YouTube (drama/trailer/episode sub Indo) untuk diputar di sini.</p>
-        </div>
+        <section class="card">
+          <div class="card-head dracin-feed-head">
+            <div>
+              <h3>Untuk Kamu</h3>
+              <p class="muted small">Drama pilihan gaya Melolo. Klik kartu untuk putar.</p>
+            </div>
+            <div class="dracin-search-inline">
+              <input id="dracinQuery" type="text" class="dracin-input dracin-input-sm" placeholder="Cari judul..." maxlength="60">
+            </div>
+          </div>
+          <div class="dracin-tabs" id="dracinTabs">
+            <button type="button" class="dracin-tab is-active" data-cat="all">Untukmu</button>
+            <button type="button" class="dracin-tab" data-cat="trending">Trending</button>
+            <button type="button" class="dracin-tab" data-cat="romantis">Romantis</button>
+            <button type="button" class="dracin-tab" data-cat="ceo">CEO</button>
+            <button type="button" class="dracin-tab" data-cat="kerajaan">Kerajaan</button>
+            <button type="button" class="dracin-tab" data-cat="aksi">Aksi</button>
+          </div>
+          <div id="dracinFeed" class="dracin-feed"></div>
+        </section>
       </div>
-      <div class="dracin-search-row">
-        <input id="dracinYoutubeUrl" type="text" class="dracin-input" placeholder="Tempel link YouTube, contoh: https://www.youtube.com/watch?v=...">
-        <button type="button" class="btn btn-primary" id="dracinPlayBtn">Putar</button>
-      </div>
-      <div id="dracinPlayerWrap" class="dracin-player-wrap">
-        <div class="dracin-player-empty" id="dracinPlayerEmpty">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="m10 8 5 3-5 3Z"/></svg>
-          <span>Belum ada video diputar. Tempel link YouTube lalu klik “Putar”.</span>
-        </div>
-        <iframe id="dracinPlayer" class="dracin-player hidden" title="Pemutar Dracin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
-      </div>
-    </section>
 
-    <section class="card">
-      <div class="card-head">
-        <div>
-          <h3>Platform nonton legal</h3>
-          <p class="muted small">Pilih platform resmi yang menyediakan drama China subtitle Indonesia.</p>
-        </div>
-      </div>
-      <div class="dracin-platform-grid">
-        <a class="dracin-platform-card" href="https://wetv.vip/id/search?keyword=drama%20china" target="_blank" rel="noopener noreferrer">
-          <div class="dracin-platform-icon" style="background:#fff1f2;color:#e11d48;">WeTV</div>
-          <div><strong>WeTV</strong><span>Banyak dracin resmi sub Indo</span></div>
-        </a>
-        <a class="dracin-platform-card" href="https://www.iq.com/search?query=drama%20china" target="_blank" rel="noopener noreferrer">
-          <div class="dracin-platform-icon" style="background:#ecfdf5;color:#059669;">iQIYI</div>
-          <div><strong>iQIYI</strong><span>Drama China populer &amp; terbaru</span></div>
-        </a>
-        <a class="dracin-platform-card" href="https://www.viu.com/ott/id/id/category/18/Chinese-Dramas" target="_blank" rel="noopener noreferrer">
-          <div class="dracin-platform-icon" style="background:#fffbeb;color:#d97706;">Viu</div>
-          <div><strong>Viu</strong><span>Koleksi drama Asia sub Indo</span></div>
-        </a>
-        <a class="dracin-platform-card" href="https://www.youtube.com/results?search_query=drama+china+sub+indo+full+episode" target="_blank" rel="noopener noreferrer">
-          <div class="dracin-platform-icon" style="background:#fef2f2;color:#dc2626;">YT</div>
-          <div><strong>YouTube</strong><span>Episode/trailer resmi sub Indo</span></div>
-        </a>
-        <a class="dracin-platform-card" href="https://www.bilibili.tv/id/search?keyword=chinese%20drama%20sub%20indo" target="_blank" rel="noopener noreferrer">
-          <div class="dracin-platform-icon" style="background:#eff6ff;color:#2563eb;">Bili</div>
-          <div><strong>Bstation</strong><span>Drama &amp; animasi Asia</span></div>
-        </a>
-      </div>
-      <p class="muted small" style="margin-top:12px; line-height:1.6;">Catatan: gunakan sumber resmi/legal untuk mendukung kreator. Ketersediaan subtitle Indonesia tergantung masing-masing platform.</p>
-    </section>
+      <aside class="dracin-side">
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h3>Episode / Pilihan</h3>
+              <p class="muted small" id="dracinEpisodeTitle">Pilih drama dulu</p>
+            </div>
+          </div>
+          <div id="dracinEpisodes" class="dracin-episodes">
+            <p class="empty-state">Episode akan muncul di sini.</p>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h3>Nonton di platform resmi</h3>
+              <p class="muted small">Sub Indo lengkap & legal.</p>
+            </div>
+          </div>
+          <div class="dracin-platform-list">
+            <a class="dracin-platform-mini" href="https://wetv.vip/id" target="_blank" rel="noopener noreferrer"><span class="dot" style="background:#ef4444"></span>WeTV</a>
+            <a class="dracin-platform-mini" href="https://www.iq.com/?lang=id" target="_blank" rel="noopener noreferrer"><span class="dot" style="background:#10b981"></span>iQIYI</a>
+            <a class="dracin-platform-mini" href="https://www.viu.com/ott/id" target="_blank" rel="noopener noreferrer"><span class="dot" style="background:#f59e0b"></span>Viu</a>
+            <a class="dracin-platform-mini" id="dracinYoutubeSearchLink" href="https://www.youtube.com/results?search_query=drama+china+sub+indo" target="_blank" rel="noopener noreferrer"><span class="dot" style="background:#dc2626"></span>YouTube</a>
+            <a class="dracin-platform-mini" href="https://www.bilibili.tv/id" target="_blank" rel="noopener noreferrer"><span class="dot" style="background:#3b82f6"></span>Bstation</a>
+          </div>
+          <p class="muted small" style="margin-top:10px; line-height:1.6;">Sumber resmi/legal. Subtitle Indonesia tergantung platform.</p>
+        </section>
+      </aside>
+    </div>
   </div>
 
 

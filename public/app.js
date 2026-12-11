@@ -1812,42 +1812,76 @@
     if (monthInput) monthInput.addEventListener('change', () => loadExpenses());
   }
 
-  /* ------------------------------ Dracin ----------------------------- */
+  /* ------------------------------ Dracin (Melolo-style) ----------------------------- */
 
-  function dracinPlatforms(query) {
-    const q = encodeURIComponent(query || 'drama china sub indo');
-    return [
-      { name: 'WeTV', url: `https://wetv.vip/id/search?keyword=${q}` },
-      { name: 'iQIYI', url: `https://www.iq.com/search?query=${q}` },
-      { name: 'Viu', url: `https://www.viu.com/ott/id/id/search?keyword=${q}` },
-      { name: 'YouTube', url: `https://www.youtube.com/results?search_query=${q}` },
-      { name: 'Bstation', url: `https://www.bilibili.tv/id/search?keyword=${q}` },
-    ];
+  const DRACIN_CATALOG = [
+    { id: 'hidden-love', title: 'Hidden Love', year: 2023, genre: 'Romantis', tag: 'romantis', eps: 25, rating: '9.0', hot: true, desc: 'Kisah cinta manis antara Sang Zhi dan Duan Jiaxu.', poster: 'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=400&h=600&fit=crop', q: 'Hidden Love drama china sub indo full episode' },
+    { id: 'love-between-fairy', title: 'Love Between Fairy and Devil', year: 2022, genre: 'Fantasi / Romantis', tag: 'romantis', eps: 36, rating: '8.9', hot: true, desc: 'Peri kecil dan iblis agung terjebak takdir cinta.', poster: 'https://images.unsplash.com/photo-1528164344705-47542687000d?w=400&h=600&fit=crop', q: 'Love Between Fairy and Devil sub indo' },
+    { id: 'the-untamed', title: 'The Untamed', year: 2019, genre: 'Aksi / Xianxia', tag: 'aksi', eps: 50, rating: '9.1', hot: true, desc: 'Petualangan kultivator Wei Wuxian dan Lan Wangji.', poster: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=400&h=600&fit=crop', q: 'The Untamed drama china sub indo' },
+    { id: 'story-of-kunning', title: 'Story of Kunning Palace', year: 2023, genre: 'Kerajaan / Romantis', tag: 'kerajaan', eps: 38, rating: '8.7', hot: true, desc: 'Ratu yang bangkit kembali untuk mengubah nasibnya.', poster: 'https://images.unsplash.com/photo-1523730205978-59fd1b2965e3?w=400&h=600&fit=crop', q: 'Story of Kunning Palace sub indo' },
+    { id: 'my-boss', title: 'My Boss', year: 2024, genre: 'CEO / Romantis', tag: 'ceo', eps: 36, rating: '8.5', hot: false, desc: 'Pengacara muda dan bos dingin yang perlahan jatuh cinta.', poster: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=400&h=600&fit=crop', q: 'My Boss drama china sub indo' },
+    { id: 'derailment', title: 'Derailment', year: 2023, genre: 'Modern / Misteri', tag: 'romantis', eps: 30, rating: '8.6', hot: false, desc: 'Gadis kaya terlempar ke kehidupan paralel yang misterius.', poster: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=400&h=600&fit=crop', q: 'Derailment drama china sub indo' },
+    { id: 'fighting-for-love', title: 'Fighting For Love', year: 2024, genre: 'Kerajaan / Aksi', tag: 'kerajaan', eps: 36, rating: '8.4', hot: false, desc: 'Jenderal wanita berjuang di medan perang dan cinta.', poster: 'https://images.unsplash.com/photo-1508804185872-d7badad00f7d?w=400&h=600&fit=crop', q: 'Fighting For Love drama china sub indo' },
+    { id: 'you-are-my-glory', title: 'You Are My Glory', year: 2021, genre: 'CEO / Romantis', tag: 'ceo', eps: 32, rating: '8.8', hot: false, desc: 'Bintang terkenal bertemu kembali dengan cinta SMA-nya.', poster: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=400&h=600&fit=crop', q: 'You Are My Glory drama china sub indo' },
+    { id: 'snow-eagle-lord', title: 'Snow Eagle Lord', year: 2023, genre: 'Aksi / Fantasi', tag: 'aksi', eps: 40, rating: '8.2', hot: false, desc: 'Pahlawan muda bangkit menyelamatkan keluarganya.', poster: 'https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=400&h=600&fit=crop', q: 'Snow Eagle Lord drama china sub indo' },
+    { id: 'ashes-of-love', title: 'Ashes of Love', year: 2018, genre: 'Xianxia / Romantis', tag: 'romantis', eps: 63, rating: '8.7', hot: false, desc: 'Dewi bunga dan dewa api dalam kisah cinta abadi.', poster: 'https://images.unsplash.com/photo-1490750967868-88aa4486c946?w=400&h=600&fit=crop', q: 'Ashes of Love drama china sub indo' },
+  ];
+
+  let dracinState = { cat: 'all', selected: null, query: '' };
+
+  function dracinFiltered() {
+    const q = dracinState.query.trim().toLowerCase();
+    return DRACIN_CATALOG.filter((d) => {
+      const matchCat = dracinState.cat === 'all' ? true
+        : dracinState.cat === 'trending' ? d.hot
+        : d.tag === dracinState.cat;
+      const matchQ = !q || d.title.toLowerCase().includes(q) || d.genre.toLowerCase().includes(q);
+      return matchCat && matchQ;
+    });
   }
 
-  function renderDracinPlatformLinks(query) {
-    const wrap = document.getElementById('dracinPlatformLinks');
+  function renderDracinFeed() {
+    const wrap = document.getElementById('dracinFeed');
     if (!wrap) return;
+    const items = dracinFiltered();
     wrap.replaceChildren();
-    const label = el('span', 'muted small', `Buka hasil pencarian "${query}" di:`);
-    wrap.append(label);
-    const links = el('div', 'dracin-platform-link-row');
-    for (const p of dracinPlatforms(query)) {
-      const a = document.createElement('a');
-      a.className = 'dracin-platform-link';
-      a.href = p.url;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = p.name;
-      links.append(a);
+    if (!items.length) {
+      wrap.replaceChildren(el('p', 'empty-state', 'Drama tidak ditemukan. Coba kata kunci lain.'));
+      return;
     }
-    wrap.append(links);
+    for (const d of items) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'dracin-card' + (dracinState.selected === d.id ? ' is-active' : '');
+      card.dataset.id = d.id;
+
+      const poster = el('div', 'dracin-poster');
+      const img = document.createElement('img');
+      img.src = d.poster;
+      img.alt = d.title;
+      img.loading = 'lazy';
+      img.onerror = () => { img.style.display = 'none'; poster.classList.add('no-img'); };
+      poster.append(img);
+      const badge = el('span', 'dracin-badge', d.hot ? 'HOT' : `${d.rating}★`);
+      poster.append(badge);
+      const play = el('div', 'dracin-play-overlay');
+      play.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      poster.append(play);
+      poster.append(el('span', 'dracin-ep', `${d.eps} EP`));
+
+      const info = el('div', 'dracin-info');
+      info.append(el('strong', 'dracin-title', d.title));
+      info.append(el('span', 'dracin-meta', `${d.genre} · ${d.year}`));
+
+      card.append(poster, info);
+      card.addEventListener('click', () => selectDracin(d.id));
+      wrap.append(card);
+    }
   }
 
   function parseYoutubeId(input) {
     const raw = String(input || '').trim();
     if (!raw) return null;
-    // direct ID
     if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
     let url;
     try { url = new URL(raw); } catch { return null; }
@@ -1866,51 +1900,155 @@
     return null;
   }
 
-  function playDracinYoutube(input) {
+  function playDracinYoutube(input, meta) {
     const id = parseYoutubeId(input);
     const player = document.getElementById('dracinPlayer');
     const empty = document.getElementById('dracinPlayerEmpty');
+    const openBtn = document.getElementById('dracinOpenYoutube');
     if (!id) {
       toast('Link/ID YouTube tidak valid. Tempel link YouTube yang benar.', 'error');
-      return;
+      return false;
     }
-    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?rel=0&modestbranding=1`;
-    if (player) {
-      player.src = src;
-      player.classList.remove('hidden');
-    }
+    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&modestbranding=1`;
+    if (player) { player.src = src; player.classList.remove('hidden'); }
     if (empty) empty.classList.add('hidden');
+    if (openBtn) { openBtn.disabled = false; openBtn.onclick = () => window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, '_blank', 'noopener'); }
+    if (meta?.title) {
+      const t = document.getElementById('dracinNowTitle');
+      const m = document.getElementById('dracinNowMeta');
+      if (t) t.textContent = meta.title;
+      if (m) m.textContent = meta.sub || 'Diputar dari YouTube';
+    }
+    return true;
+  }
+
+  function selectDracin(id) {
+    const d = DRACIN_CATALOG.find((x) => x.id === id);
+    if (!d) return;
+    dracinState.selected = id;
+    renderDracinFeed();
+    renderDracinEpisodes(d);
+
+    const t = document.getElementById('dracinNowTitle');
+    const m = document.getElementById('dracinNowMeta');
+    if (t) t.textContent = d.title;
+    if (m) m.textContent = `${d.genre} · ${d.year} · ${d.eps} episode`;
+
+    // update youtube search link
+    const yLink = document.getElementById('dracinYoutubeSearchLink');
+    const q = encodeURIComponent(`${d.title} drama china sub indo episode 1`);
+    if (yLink) yLink.href = `https://www.youtube.com/results?search_query=${q}`;
+
+    // auto "play" by opening youtube search in player area fallback: show guide
+    // We can't embed search results; offer quick action: open YouTube search
+    const player = document.getElementById('dracinPlayer');
+    const empty = document.getElementById('dracinPlayerEmpty');
+    if (player) { player.removeAttribute('src'); player.classList.add('hidden'); }
+    if (empty) {
+      empty.classList.remove('hidden');
+      empty.replaceChildren();
+      const icon = document.createElement('div');
+      icon.className = 'dracin-empty-icon';
+      icon.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+      const msg = el('span', null, `"${d.title}" dipilih. Klik episode di kanan untuk cari & nonton sub Indo di YouTube, atau tempel link YouTube untuk diputar di sini.`);
+      const btn = document.createElement('a');
+      btn.className = 'btn btn-primary btn-sm';
+      btn.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(d.title + ' sub indo full episode')}`;
+      btn.target = '_blank';
+      btn.rel = 'noopener noreferrer';
+      btn.textContent = 'Cari di YouTube';
+      empty.append(icon, msg, btn);
+    }
+    const openBtn = document.getElementById('dracinOpenYoutube');
+    if (openBtn) { openBtn.disabled = false; openBtn.onclick = () => window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(d.title + ' sub indo')}`, '_blank', 'noopener'); openBtn.textContent = 'Cari di YouTube'; }
+  }
+
+  function renderDracinEpisodes(d) {
+    const wrap = document.getElementById('dracinEpisodes');
+    const title = document.getElementById('dracinEpisodeTitle');
+    if (title) title.textContent = d.title;
+    if (!wrap) return;
+    wrap.replaceChildren();
+
+    const info = el('div', 'dracin-ep-info');
+    info.append(el('p', 'dracin-ep-desc', d.desc));
+    info.append(el('p', 'muted small', `${d.genre} · ${d.year} · Rating ${d.rating}`));
+    wrap.append(info);
+
+    const epLabel = el('p', 'dracin-ep-label', 'Pilih episode (buka sumber sub Indo):');
+    wrap.append(epLabel);
+
+    const grid = el('div', 'dracin-ep-grid');
+    const max = Math.min(d.eps, 24);
+    for (let i = 1; i <= max; i++) {
+      const a = document.createElement('a');
+      a.className = 'dracin-ep-btn';
+      a.href = `https://www.youtube.com/results?search_query=${encodeURIComponent(`${d.title} episode ${i} sub indo`)}`;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = String(i);
+      a.title = `Episode ${i}`;
+      grid.append(a);
+    }
+    wrap.append(grid);
+
+    if (d.eps > max) {
+      const more = el('p', 'muted small', `Menampilkan 1-${max} dari ${d.eps} episode. Cari episode lain via YouTube.`);
+      more.style.marginTop = '10px';
+      wrap.append(more);
+    }
+
+    const platforms = el('div', 'dracin-ep-platforms');
+    platforms.append(el('p', 'dracin-ep-label', 'Tonton lengkap di:'));
+    const row = el('div', 'dracin-platform-link-row');
+    for (const p of [
+      { name: 'WeTV', url: `https://wetv.vip/id/search?keyword=${encodeURIComponent(d.title)}` },
+      { name: 'iQIYI', url: `https://www.iq.com/search?query=${encodeURIComponent(d.title)}` },
+      { name: 'Viu', url: `https://www.viu.com/ott/id/id/search?keyword=${encodeURIComponent(d.title)}` },
+    ]) {
+      const a = document.createElement('a');
+      a.className = 'dracin-platform-link';
+      a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = p.name;
+      row.append(a);
+    }
+    platforms.append(row);
+    wrap.append(platforms);
   }
 
   function bindDracin() {
     const queryInput = document.getElementById('dracinQuery');
-    const searchBtn = document.getElementById('dracinSearchBtn');
     const playBtn = document.getElementById('dracinPlayBtn');
     const urlInput = document.getElementById('dracinYoutubeUrl');
+    const openBtn = document.getElementById('dracinOpenYoutube');
 
-    const doSearch = () => {
-      const q = (queryInput?.value || '').trim() || 'drama china sub indo';
-      renderDracinPlatformLinks(q);
-      // default buka YouTube search di tab baru agar langsung ada hasil
-      window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, '_blank', 'noopener');
-    };
-
-    if (searchBtn) searchBtn.addEventListener('click', doSearch);
-    if (queryInput) queryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
-
-    $$('.dracin-chip[data-q]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const q = chip.getAttribute('data-q') || chip.textContent || '';
-        if (queryInput) queryInput.value = q;
-        renderDracinPlatformLinks(q);
+    // tabs
+    $$('.dracin-tab[data-cat]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        $$('.dracin-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
+        dracinState.cat = tab.getAttribute('data-cat') || 'all';
+        renderDracinFeed();
       });
     });
 
-    if (playBtn) playBtn.addEventListener('click', () => playDracinYoutube(urlInput?.value || ''));
-    if (urlInput) urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); playDracinYoutube(urlInput.value); } });
+    // search
+    if (queryInput) {
+      queryInput.addEventListener('input', () => {
+        dracinState.query = queryInput.value;
+        renderDracinFeed();
+      });
+    }
 
-    // default links
-    renderDracinPlatformLinks('drama china sub indo terbaru');
+    // manual play
+    if (playBtn) playBtn.addEventListener('click', () => playDracinYoutube(urlInput?.value || '', { title: 'Video YouTube', sub: 'Diputar manual' }));
+    if (urlInput) urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); playDracinYoutube(urlInput.value, { title: 'Video YouTube', sub: 'Diputar manual' }); } });
+
+    if (openBtn) openBtn.addEventListener('click', () => {
+      if (openBtn.disabled) return;
+    });
+
+    renderDracinFeed();
+    // preselect first
+    if (DRACIN_CATALOG[0]) selectDracin(DRACIN_CATALOG[0].id);
   }
 
   /* ------------------------------ Pages / Navigation ----------------------------- */

@@ -2620,3 +2620,73 @@ select:focus {
   .dracin-platform-grid { grid-template-columns: 1fr; }
   .dracin-player-empty { min-height:200px; }
 }
+
+/* Dracin Melolo-style */
+.dracin-shell { display:grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap:16px; align-items:start; }
+.dracin-main { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.dracin-side { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.dracin-player-card { padding:16px; }
+.dracin-player-top { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:12px; }
+.dracin-now { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.dracin-now-badge { display:inline-flex; align-self:flex-start; padding:4px 8px; border-radius:999px; background:#fff1f2; color:#e11d48; font-size:10px; font-weight:800; letter-spacing:.06em; }
+.dracin-now strong { font-size:18px; color:#0f172a; line-height:1.3; }
+.dracin-player-actions { flex:0 0 auto; }
+.dracin-player-wrap-main { margin-top:0; min-height:320px; border-radius:14px; }
+.dracin-player-wrap-main .dracin-player-empty { min-height:320px; background:linear-gradient(180deg,#111827,#0f172a); }
+.dracin-empty-icon { width:56px; height:56px; border-radius:50%; background:rgba(255,255,255,.1); color:#fff; display:flex; align-items:center; justify-content:center; }
+.dracin-empty-icon svg { width:24px; height:24px; margin-left:2px; }
+.dracin-manual { display:flex; gap:10px; margin-top:12px; }
+.dracin-manual .dracin-input { flex:1; }
+.dracin-feed-head { align-items:flex-start; gap:12px; }
+.dracin-search-inline { width:min(240px, 100%); }
+.dracin-input-sm { height:38px; }
+.dracin-tabs { display:flex; gap:8px; overflow-x:auto; padding:2px 0 12px; margin-bottom:4px; -webkit-overflow-scrolling:touch; }
+.dracin-tab { padding:9px 14px; border:none; background:#f1f5f9; color:#475569; border-radius:999px; font:inherit; font-size:12px; font-weight:700; white-space:nowrap; cursor:pointer; }
+.dracin-tab:hover { background:#e8eef7; color:#0f172a; }
+.dracin-tab.is-active { background:linear-gradient(135deg,#f43f5e,#fb7185); color:#fff; box-shadow:0 8px 18px -10px rgba(244,63,94,.8); }
+.dracin-feed { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:14px; }
+.dracin-card { padding:0; border:none; background:transparent; text-align:left; cursor:pointer; min-width:0; }
+.dracin-poster { position:relative; aspect-ratio:2/3; border-radius:14px; overflow:hidden; background:linear-gradient(180deg,#334155,#0f172a); box-shadow:0 10px 24px -18px rgba(15,23,42,.5); }
+.dracin-poster img { width:100%; height:100%; object-fit:cover; display:block; transition:transform .25s ease; }
+.dracin-card:hover .dracin-poster img { transform:scale(1.03); }
+.dracin-poster.no-img { display:flex; align-items:center; justify-content:center; }
+.dracin-badge { position:absolute; top:8px; left:8px; padding:4px 8px; border-radius:8px; background:rgba(244,63,94,.95); color:#fff; font-size:10px; font-weight:800; z-index:2; }
+.dracin-ep { position:absolute; right:8px; bottom:8px; padding:4px 8px; border-radius:8px; background:rgba(15,23,42,.72); color:#fff; font-size:10px; font-weight:700; z-index:2; }
+.dracin-play-overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,transparent 40%, rgba(15,23,42,.35)); color:#fff; opacity:0; transition:opacity .2s ease; }
+.dracin-play-overlay svg { width:42px; height:42px; filter:drop-shadow(0 6px 12px rgba(0,0,0,.35)); }
+.dracin-card:hover .dracin-play-overlay, .dracin-card.is-active .dracin-play-overlay { opacity:1; }
+.dracin-card.is-active .dracin-poster { outline:3px solid #f43f5e; outline-offset:2px; }
+.dracin-info { padding:10px 2px 0; }
+.dracin-title { display:block; font-size:13px; color:#0f172a; line-height:1.4; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dracin-meta { display:block; font-size:11px; color:#64748b; line-height:1.4; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dracin-episodes { display:flex; flex-direction:column; gap:12px; }
+.dracin-ep-info { padding-bottom:10px; border-bottom:1px solid #eef2f7; }
+.dracin-ep-desc { margin:0 0 6px; font-size:13px; color:#334155; line-height:1.7; }
+.dracin-ep-label { margin:0 0 8px; font-size:12px; font-weight:700; color:#475569; }
+.dracin-ep-grid { display:grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap:8px; }
+.dracin-ep-btn { display:flex; align-items:center; justify-content:center; height:38px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; color:#334155; font-size:12px; font-weight:700; text-decoration:none; }
+.dracin-ep-btn:hover { background:#fff1f2; border-color:#fecdd3; color:#e11d48; }
+.dracin-ep-platforms { padding-top:10px; border-top:1px solid #eef2f7; }
+.dracin-platform-list { display:flex; flex-direction:column; gap:8px; }
+.dracin-platform-mini { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; background:#f8fafc; border:1px solid #eef2f7; color:#334155; font-size:13px; font-weight:600; text-decoration:none; }
+.dracin-platform-mini:hover { background:#f8fafc; border-color:#c7d2fe; color:#4f46e5; }
+.dracin-platform-mini .dot { width:8px; height:8px; border-radius:50%; flex:0 0 auto; }
+
+@media (max-width: 1100px) {
+  .dracin-feed { grid-template-columns: repeat(4, minmax(0,1fr)); }
+}
+@media (max-width: 900px) {
+  .dracin-shell { grid-template-columns: 1fr; }
+  .dracin-side { order: 2; }
+}
+@media (max-width: 700px) {
+  .dracin-feed { grid-template-columns: repeat(3, minmax(0,1fr)); gap:10px; }
+  .dracin-player-wrap-main, .dracin-player-wrap-main .dracin-player-empty { min-height:220px; }
+  .dracin-manual { flex-direction:column; }
+  .dracin-feed-head { flex-direction:column; align-items:stretch; }
+  .dracin-search-inline { width:100%; }
+}
+@media (max-width: 480px) {
+  .dracin-feed { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .dracin-ep-grid { grid-template-columns: repeat(5, minmax(0,1fr)); }
+}
