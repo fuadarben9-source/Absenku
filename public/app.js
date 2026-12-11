@@ -1555,6 +1555,263 @@
 
 
 
+  /* ------------------------------ Berita / pasar ----------------------------- */
+
+  function fmtNum(n, digits = 2) {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return '-';
+    return num.toLocaleString('id-ID', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
+  function fmtPct(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num)) return '-';
+    const sign = num > 0 ? '+' : '';
+    return `${sign}${num.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+  }
+
+  function changeTone(n) {
+    const num = Number(n);
+    if (!Number.isFinite(num) || Math.abs(num) < 0.001) return 'neutral';
+    return num > 0 ? 'up' : 'down';
+  }
+
+  function renderWeather(weather) {
+    const wrap = document.getElementById('newsWeather');
+    const badge = document.getElementById('newsWeatherBadge');
+    const loc = document.getElementById('newsWeatherLoc');
+    if (!wrap) return;
+    if (loc) loc.textContent = weather?.location || 'Sekitar kantor';
+    if (!weather || !weather.ok) {
+      if (badge) { badge.textContent = 'Tidak tersedia'; badge.className = 'badge badge-warn'; }
+      wrap.replaceChildren(el('p', 'empty-state', weather?.error || 'Cuaca tidak dapat dimuat.'));
+      return;
+    }
+    if (badge) { badge.textContent = weather.condition || 'Cuaca'; badge.className = 'badge badge-ok'; }
+    wrap.replaceChildren();
+    const main = el('div', 'weather-main');
+    main.append(el('div', 'weather-temp', `${fmtNum(weather.temperature, 1)}°C`));
+    main.append(el('div', 'weather-cond', weather.condition || '-'));
+    wrap.append(main);
+    const meta = el('div', 'weather-meta');
+    const items = [
+      ['Terasa', `${fmtNum(weather.feelsLike, 1)}°C`],
+      ['Kelembapan', `${fmtNum(weather.humidity, 0)}%`],
+      ['Angin', `${fmtNum(weather.wind, 1)} km/j`],
+    ];
+    for (const [k, v] of items) {
+      const it = el('div', 'weather-meta-item');
+      it.append(el('span', 'muted small', k));
+      it.append(el('strong', null, v));
+      meta.append(it);
+    }
+    wrap.append(meta);
+    wrap.append(el('p', 'muted small', `Sumber: ${weather.source || 'Open-Meteo'}`));
+  }
+
+  function renderMarketList(containerId, items) {
+    const wrap = document.getElementById(containerId);
+    if (!wrap) return;
+    wrap.replaceChildren();
+    if (!items || !items.length) {
+      wrap.replaceChildren(el('p', 'empty-state', 'Data tidak tersedia.'));
+      return;
+    }
+    for (const item of items) {
+      const row = el('div', 'market-row');
+      const left = el('div', 'market-left');
+      left.append(el('strong', 'market-name', item.label || item.name || item.symbol || '-'));
+      left.append(el('span', 'muted small', item.name && item.name !== item.label ? item.name : (item.symbol || '')));
+      row.append(left);
+
+      const right = el('div', 'market-right');
+      if (!item.ok) {
+        right.append(el('span', 'market-price', '-'));
+        right.append(el('span', 'market-change neutral', item.error || 'Tidak tersedia'));
+      } else {
+        const cur = item.currency === 'IDR' ? 'Rp ' : (item.currency ? item.currency + ' ' : '');
+        const priceDigits = item.currency === 'IDR' ? 2 : 2;
+        right.append(el('span', 'market-price', `${cur}${fmtNum(item.price, priceDigits)}`));
+        const ch = el('span', `market-change ${changeTone(item.changePercent)}`, `${fmtPct(item.changePercent)}`);
+        right.append(ch);
+        if (item.signal?.label) {
+          right.append(el('span', `signal-pill ${item.signal.tone || 'neutral'}`, item.signal.label));
+        }
+      }
+      row.append(right);
+      wrap.append(row);
+    }
+  }
+
+  function renderAnalysis(data) {
+    const wrap = document.getElementById('newsAnalysis');
+    const disclaimer = document.getElementById('newsDisclaimer');
+    const updated = document.getElementById('newsUpdated');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const a = data?.analysis;
+    if (!a) {
+      wrap.replaceChildren(el('p', 'empty-state', 'Analisa belum tersedia.'));
+      return;
+    }
+    wrap.append(el('p', 'analysis-summary', a.summary || 'Tidak ada ringkasan.'));
+
+    const cols = el('div', 'analysis-cols');
+    const upBox = el('div', 'analysis-box');
+    upBox.append(el('h4', 'analysis-title up', 'Menguat'));
+    if (a.gainers && a.gainers.length) {
+      const ul = el('ul', 'analysis-list');
+      for (const g of a.gainers) { ul.append(el('li', null, `${g.label} (${fmtPct(g.changePercent)})`)); }
+      upBox.append(ul);
+    } else {
+      upBox.append(el('p', 'muted small', 'Belum ada yang menonjol naik.'));
+    }
+
+    const downBox = el('div', 'analysis-box');
+    downBox.append(el('h4', 'analysis-title down', 'Melemah'));
+    if (a.losers && a.losers.length) {
+      const ul = el('ul', 'analysis-list');
+      for (const g of a.losers) { ul.append(el('li', null, `${g.label} (${fmtPct(g.changePercent)})`)); }
+      downBox.append(ul);
+    } else {
+      downBox.append(el('p', 'muted small', 'Belum ada yang menonjol turun.'));
+    }
+
+    cols.append(upBox, downBox);
+    wrap.append(cols);
+    if (disclaimer) disclaimer.textContent = a.disclaimer || '';
+    if (updated) updated.textContent = data.generatedAt ? `Diperbarui: ${formatClock(new Date(data.generatedAt))}` : '';
+  }
+
+  async function loadNews() {
+    const weatherEl = document.getElementById('newsWeather');
+    if (weatherEl) weatherEl.replaceChildren(el('p', 'empty-state', 'Memuat cuaca...'));
+    ['newsCommodities','newsIndo','newsUS'].forEach((id) => {
+      const n = document.getElementById(id); if (n) n.replaceChildren(el('p', 'empty-state', 'Memuat data...'));
+    });
+    const analysisEl = document.getElementById('newsAnalysis');
+    if (analysisEl) analysisEl.replaceChildren(el('p', 'empty-state', 'Memuat analisa...'));
+    try {
+      const data = await api('/api/news');
+      renderWeather(data.weather);
+      renderMarketList('newsCommodities', data.commodities || []);
+      renderMarketList('newsIndo', data.indoStocks || []);
+      renderMarketList('newsUS', data.usStocks || []);
+      renderAnalysis(data);
+    } catch (error) {
+      if (error.status === 401) { showLogin(); return; }
+      if (weatherEl) weatherEl.replaceChildren(el('p', 'empty-state', error.message));
+      ['newsCommodities','newsIndo','newsUS'].forEach((id) => {
+        const n = document.getElementById(id); if (n) n.replaceChildren(el('p', 'empty-state', 'Gagal memuat.'));
+      });
+      if (analysisEl) analysisEl.replaceChildren(el('p', 'empty-state', error.message));
+    }
+  }
+
+  /* ------------------------------ Catatan pengeluaran ------------------------ */
+
+  function renderExpenseList(items) {
+    const wrap = document.getElementById('expenseList');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    if (!items || !items.length) {
+      wrap.replaceChildren(el('p', 'empty-state', 'Belum ada catatan pengeluaran.'));
+      return;
+    }
+    for (const item of items) {
+      const row = el('div', 'expense-item');
+      const left = el('div', 'expense-left');
+      left.append(el('strong', 'expense-cat', item.category || 'Lainnya'));
+      const meta = [formatDayLong(item.day)];
+      if (item.note) meta.push(item.note);
+      left.append(el('span', 'muted small', meta.join(' · ')));
+      row.append(left);
+
+      const right = el('div', 'expense-right');
+      right.append(el('strong', 'expense-amount', formatRupiah(item.amount)));
+      const del = el('button', 'icon-btn expense-del', '');
+      del.type = 'button';
+      del.title = 'Hapus';
+      del.setAttribute('aria-label', 'Hapus catatan');
+      del.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+      del.addEventListener('click', async () => {
+        if (!confirm('Hapus catatan pengeluaran ini?')) return;
+        try {
+          await api(`/api/expenses/${item.id}`, { method: 'DELETE' });
+          toast('Catatan dihapus.', 'success');
+          await loadExpenses();
+        } catch (err) {
+          if (err.status === 401) { showLogin(); return; }
+          toast(err.message, 'error');
+        }
+      });
+      right.append(del);
+      row.append(right);
+      wrap.append(row);
+    }
+  }
+
+  async function loadExpenses() {
+    const list = document.getElementById('expenseList');
+    if (list) list.replaceChildren(el('p', 'empty-state', 'Memuat data...'));
+    const monthInput = document.getElementById('expenseMonth');
+    const month = monthInput ? monthInput.value : '';
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    try {
+      const data = await api(`/api/expenses${qs}`);
+      const items = Array.isArray(data.items) ? data.items : [];
+      const total = items.reduce((s, it) => s + (Number(it.amount) || 0), 0);
+      const countEl = document.getElementById('expenseStatCount');
+      const totalEl = document.getElementById('expenseStatTotal');
+      if (countEl) countEl.textContent = String(items.length);
+      if (totalEl) totalEl.textContent = formatRupiah(total);
+      renderExpenseList(items);
+    } catch (error) {
+      if (error.status === 401) { showLogin(); return; }
+      if (list) list.replaceChildren(el('p', 'empty-state', error.message));
+    }
+  }
+
+  function bindExpenseForm() {
+    const form = document.getElementById('expenseForm');
+    if (!form) return;
+    const dayInput = document.getElementById('expenseDay');
+    if (dayInput && !dayInput.value) dayInput.value = serverToday();
+    const monthInput = document.getElementById('expenseMonth');
+    if (monthInput && !monthInput.value) {
+      const d = serverToday();
+      monthInput.value = d.slice(0, 7);
+    }
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById('expenseError');
+      if (errEl) errEl.classList.add('hidden');
+      const submit = document.getElementById('expenseSubmit');
+      const payload = {
+        day: document.getElementById('expenseDay')?.value || '',
+        category: document.getElementById('expenseCategory')?.value || 'Lainnya',
+        amount: Number(document.getElementById('expenseAmount')?.value || 0),
+        note: document.getElementById('expenseNote')?.value || '',
+      };
+      if (submit) { submit.disabled = true; submit.textContent = 'Menyimpan...'; }
+      try {
+        await api('/api/expenses', { method: 'POST', body: payload });
+        toast('Catatan pengeluaran disimpan.', 'success');
+        form.reset();
+        if (dayInput) dayInput.value = serverToday();
+        await loadExpenses();
+      } catch (error) {
+        if (error.status === 401) { showLogin(); return; }
+        if (errEl) { errEl.textContent = error.message; errEl.classList.remove('hidden'); }
+      } finally {
+        if (submit) { submit.disabled = false; submit.textContent = 'Simpan catatan'; }
+      }
+    });
+    const refresh = document.getElementById('expenseRefresh');
+    if (refresh) refresh.addEventListener('click', () => loadExpenses());
+    if (monthInput) monthInput.addEventListener('change', () => loadExpenses());
+  }
+
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
   const appPages = $$('.app-page[data-page]');
@@ -1567,7 +1824,9 @@
     appPages.forEach((page) => page.classList.toggle('hidden', page.dataset.page !== name));
     setActiveMenu(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (name !== 'attendance') loadServicePage(name);
+    if (name === 'news') loadNews();
+    else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
+    else if (name !== 'attendance') loadServicePage(name);
   }
 
   menuButtons.forEach((btn) => {
@@ -1628,6 +1887,10 @@
     const btn = document.getElementById(id + 'Refresh');
     if (btn) btn.addEventListener('click', () => loadServicePage(kind));
   }
+
+  bindExpenseForm();
+  const newsRefresh = document.getElementById('newsRefresh');
+  if (newsRefresh) newsRefresh.addEventListener('click', () => loadNews());
 
   /* ------------------------------ Init -------------------------------- */
 

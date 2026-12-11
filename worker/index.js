@@ -855,6 +855,191 @@ app.get('/api/payslips', requireEmployee, async (c) => {
   return c.json({ items: rows.map(withNetSalary) });
 });
 
+/* ------------------------------------------------------------------ */
+/* Catatan pengeluaran                                                 */
+/* ------------------------------------------------------------------ */
+
+function mapExpense(row) {
+  return {
+    id: row.id,
+    day: row.day,
+    category: row.category,
+    amount: Number(row.amount) || 0,
+    note: row.note || '',
+    created_at: row.created_at,
+  };
+}
+
+app.get('/api/expenses', requireEmployee, async (c) => {
+  const month = String(c.req.query('month') || '').trim();
+  const hasMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+  const rows = hasMonth
+    ? await all(c.env, 'SELECT * FROM expenses WHERE employee_id = ? AND day LIKE ? ORDER BY day DESC, id DESC LIMIT 200', c.get('employee').id, `${month}-%`)
+    : await all(c.env, 'SELECT * FROM expenses WHERE employee_id = ? ORDER BY day DESC, id DESC LIMIT 200', c.get('employee').id);
+  const total = rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  return c.json({ items: rows.map(mapExpense), total, month: hasMonth ? month : null });
+});
+
+app.post('/api/expenses', requireEmployee, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const day = parseDayValue(body?.day, 'Tanggal');
+  const category = parseText(body?.category, 'Kategori', { required: true, min: 2, max: 40 });
+  const amount = parseMoney(body?.amount, 'Nominal');
+  if (amount <= 0) throw httpError(400, 'Nominal harus lebih dari 0.');
+  const note = parseText(body?.note, 'Catatan', { max: 300 });
+
+  await run(
+    c.env,
+    'INSERT INTO expenses (employee_id, day, category, amount, note) VALUES (?, ?, ?, ?, ?)',
+    c.get('employee').id, day, category, amount, note
+  );
+  const row = await first(c.env, 'SELECT * FROM expenses WHERE employee_id = ? ORDER BY id DESC LIMIT 1', c.get('employee').id);
+  return c.json({ ok: true, item: mapExpense(row) }, 201);
+});
+
+app.delete('/api/expenses/:id', requireEmployee, async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'ID tidak valid.');
+  const row = await first(c.env, 'SELECT * FROM expenses WHERE id = ? AND employee_id = ?', id, c.get('employee').id);
+  if (!row) throw httpError(404, 'Catatan tidak ditemukan.');
+  await run(c.env, 'DELETE FROM expenses WHERE id = ?', id);
+  return c.json({ ok: true });
+});
+
+/* ------------------------------------------------------------------ */
+/* Berita / info pasar                                                 */
+/* ------------------------------------------------------------------ */
+
+async function fetchJsonSafe(url, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'AbsenKu/1.0', Accept: 'application/json' },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function marketSignal(changePercent) {
+  const c = Number(changePercent);
+  if (!Number.isFinite(c)) return { label: 'Netral', tone: 'neutral', note: 'Data perubahan tidak tersedia.' };
+  if (c >= 1.5) return { label: 'Potensi Naik', tone: 'up', note: 'Momentum positif kuat, tapi tetap perhatikan resistance dan volume.' };
+  if (c > 0.2) return { label: 'Cenderung Naik', tone: 'up', note: 'Tren positif ringan. Cocok dipantau untuk konfirmasi lanjutan.' };
+  if (c <= -1.5) return { label: 'Potensi Turun', tone: 'down', note: 'Tekanan jual cukup kuat, waspadai support berikutnya.' };
+  if (c < -0.2) return { label: 'Cenderung Turun', tone: 'down', note: 'Tren negatif ringan. Tunggu sinyal pembalikan sebelum masuk.' };
+  return { label: 'Sideways', tone: 'neutral', note: 'Pergerakan relatif datar, pasar menunggu katalis.' };
+}
+
+async function getWeather(office) {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(office.lat)}&longitude=${encodeURIComponent(office.lng)}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&timezone=${encodeURIComponent(office.timezone || 'Asia/Jakarta')}`;
+    const data = await fetchJsonSafe(url);
+    const cur = data.current || {};
+    const code = Number(cur.weather_code);
+    const codeMap = {
+      0: 'Cerah', 1: 'Cerah berawan', 2: 'Berawan sebagian', 3: 'Mendung',
+      45: 'Berkabut', 48: 'Kabut rime', 51: 'Gerimis ringan', 53: 'Gerimis', 55: 'Gerimis lebat',
+      61: 'Hujan ringan', 63: 'Hujan sedang', 65: 'Hujan lebat', 80: 'Hujan lokal', 81: 'Hujan lokal sedang', 82: 'Hujan lokal lebat',
+      95: 'Badai petir', 96: 'Badai petir + es', 99: 'Badai petir + es lebat',
+    };
+    return {
+      ok: true,
+      location: office.name || 'Lokasi kantor',
+      temperature: cur.temperature_2m,
+      feelsLike: cur.apparent_temperature,
+      humidity: cur.relative_humidity_2m,
+      wind: cur.wind_speed_10m,
+      condition: codeMap[code] || 'Kondisi tidak diketahui',
+      time: cur.time || null,
+      source: 'Open-Meteo',
+    };
+  } catch (error) {
+    return { ok: false, location: office?.name || 'Lokasi kantor', error: 'Cuaca tidak dapat dimuat saat ini.', source: 'Open-Meteo' };
+  }
+}
+
+async function getYahooQuote(symbol) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1d&range=5d`;
+  const data = await fetchJsonSafe(url);
+  const meta = data?.chart?.result?.[0]?.meta;
+  if (!meta) throw new Error('Data kosong');
+  const price = Number(meta.regularMarketPrice);
+  const prev = Number(meta.chartPreviousClose ?? meta.previousClose);
+  const change = Number.isFinite(price) && Number.isFinite(prev) ? price - prev : null;
+  const changePercent = Number.isFinite(change) && prev ? (change / prev) * 100 : null;
+  return {
+    symbol: meta.symbol || symbol,
+    name: meta.shortName || meta.longName || symbol,
+    currency: meta.currency || '',
+    price,
+    change,
+    changePercent,
+    marketTime: meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
+  };
+}
+
+async function getMarketGroup(symbols) {
+  const items = await Promise.all(symbols.map(async (item) => {
+    try {
+      const quote = await getYahooQuote(item.symbol);
+      return { ...item, ...quote, signal: marketSignal(quote.changePercent), ok: true };
+    } catch (error) {
+      return { ...item, ok: false, error: 'Data tidak tersedia' };
+    }
+  }));
+  return items;
+}
+
+app.get('/api/news', requireEmployee, async (c) => {
+  const office = await getOffice(c.env);
+  const [weather, indoStocks, usStocks, commodities] = await Promise.all([
+    getWeather(office),
+    getMarketGroup([
+      { symbol: '^JKSE', label: 'IHSG' },
+      { symbol: 'BBCA.JK', label: 'BBCA' },
+      { symbol: 'BBRI.JK', label: 'BBRI' },
+      { symbol: 'TLKM.JK', label: 'TLKM' },
+    ]),
+    getMarketGroup([
+      { symbol: '^GSPC', label: 'S&P 500' },
+      { symbol: '^IXIC', label: 'NASDAQ' },
+      { symbol: '^DJI', label: 'Dow Jones' },
+      { symbol: 'AAPL', label: 'Apple' },
+    ]),
+    getMarketGroup([
+      { symbol: 'GC=F', label: 'Emas (Gold)' },
+      { symbol: 'SI=F', label: 'Perak' },
+      { symbol: 'USDIDR=X', label: 'USD/IDR' },
+    ]),
+  ]);
+
+  const watch = [...indoStocks, ...usStocks].filter((item) => item.ok);
+  const gainers = watch.filter((i) => (i.changePercent || 0) > 0).sort((a, b) => b.changePercent - a.changePercent).slice(0, 2);
+  const losers = watch.filter((i) => (i.changePercent || 0) < 0).sort((a, b) => a.changePercent - b.changePercent).slice(0, 2);
+  const analysis = {
+    summary: watch.length
+      ? `Ringkasan otomatis: ${gainers.length} saham menguat, ${losers.length} melemah dari data yang berhasil dimuat. Gunakan sebagai referensi cepat, bukan saran investasi.`
+      : 'Analisa otomatis belum tersedia karena data pasar gagal dimuat.',
+    gainers: gainers.map((i) => ({ label: i.label, symbol: i.symbol, changePercent: i.changePercent })),
+    losers: losers.map((i) => ({ label: i.label, symbol: i.symbol, changePercent: i.changePercent })),
+    disclaimer: 'Analisa ini bersifat informatif berdasarkan perubahan harga terakhir dan bukan rekomendasi beli/jual.',
+  };
+
+  return c.json({
+    generatedAt: new Date().toISOString(),
+    weather,
+    indoStocks,
+    usStocks,
+    commodities,
+    analysis,
+  });
+});
+
 
 /* ------------------------------------------------------------------ */
 /* Chat internal                                                       */

@@ -153,6 +153,18 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_chat_messages_created ON chat_messages (created_at DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS expenses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+    day TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'Lainnya',
+    amount INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_expenses_employee_day ON expenses (employee_id, day DESC, id DESC);
 `);
 
   // Migrasi kolom chat (aman jika sudah ada)

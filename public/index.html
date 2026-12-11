@@ -135,6 +135,14 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/><path d="M8 13h8M8 17h5"/></svg>
       <span>Slip Gaji</span>
     </button>
+    <button type="button" class="app-menu-item" data-menu="news">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+      <span>Berita</span>
+    </button>
+    <button type="button" class="app-menu-item" data-menu="expense">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1"/><path d="M16 12h6v4h-6a2 2 0 1 1 0-4Z"/></svg>
+      <span>Catatan</span>
+    </button>
 
   </nav>
 
@@ -361,6 +369,132 @@
       </div>
       <div id="payslipList" class="page-list payslip-list"><p class="empty-state">Memuat data...</p></div>
     </section>
+  </div>
+
+  <!-- ===================== PAGE: BERITA ===================== -->
+  <div class="app-page hidden" data-page="news">
+    <section class="page-hero">
+      <div class="page-hero-copy">
+        <p class="eyebrow">Info harian</p>
+        <h1 class="page-title">Berita &amp; Info Pasar</h1>
+        <p class="page-subtitle">Pantau cuaca sekitar kantor, harga emas, pasar saham, dan ringkasan sinyal pergerakan.</p>
+      </div>
+      <div class="page-hero-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="newsRefresh">Muat ulang</button>
+        <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
+      </div>
+    </section>
+
+    <div class="news-grid">
+      <section class="card news-card">
+        <div class="card-head">
+          <div>
+            <h3>Cuaca</h3>
+            <p class="muted small" id="newsWeatherLoc">Sekitar kantor</p>
+          </div>
+          <span class="badge badge-neutral" id="newsWeatherBadge">Memuat</span>
+        </div>
+        <div id="newsWeather" class="news-weather"><p class="empty-state">Memuat cuaca...</p></div>
+      </section>
+
+      <section class="card news-card">
+        <div class="card-head">
+          <div>
+            <h3>Harga emas &amp; komoditas</h3>
+            <p class="muted small">Acuan global (Yahoo Finance)</p>
+          </div>
+        </div>
+        <div id="newsCommodities" class="market-list"><p class="empty-state">Memuat data...</p></div>
+      </section>
+    </div>
+
+    <div class="news-grid">
+      <section class="card news-card">
+        <div class="card-head">
+          <div>
+            <h3>Saham Indonesia</h3>
+            <p class="muted small">IHSG &amp; saham pilihan</p>
+          </div>
+        </div>
+        <div id="newsIndo" class="market-list"><p class="empty-state">Memuat data...</p></div>
+      </section>
+
+      <section class="card news-card">
+        <div class="card-head">
+          <div>
+            <h3>Saham AS</h3>
+            <p class="muted small">Indeks &amp; saham pilihan</p>
+          </div>
+        </div>
+        <div id="newsUS" class="market-list"><p class="empty-state">Memuat data...</p></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h3>Analisa potensi naik / turun</h3>
+          <p class="muted small">Ringkasan otomatis berdasarkan perubahan harga terakhir (bukan saran investasi).</p>
+        </div>
+      </div>
+      <div id="newsAnalysis" class="news-analysis"><p class="empty-state">Memuat analisa...</p></div>
+      <p class="muted small news-disclaimer" id="newsDisclaimer"></p>
+      <p class="muted small" id="newsUpdated" style="margin-top:8px;"></p>
+    </section>
+  </div>
+
+  <!-- ===================== PAGE: CATATAN PENGELUARAN ===================== -->
+  <div class="app-page hidden" data-page="expense">
+    <section class="page-hero">
+      <div class="page-hero-copy">
+        <p class="eyebrow">Keuangan pribadi</p>
+        <h1 class="page-title">Catatan Pengeluaran</h1>
+        <p class="page-subtitle">Catat pengeluaran harian Anda agar lebih mudah mengontrol anggaran.</p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
+    </section>
+
+    <div class="page-stats">
+      <div class="pstat"><span class="pstat-value" id="expenseStatCount">0</span><span class="pstat-label">Jumlah catatan</span></div>
+      <div class="pstat pstat-wide"><span class="pstat-value bad" id="expenseStatTotal">Rp 0</span><span class="pstat-label">Total pengeluaran</span></div>
+    </div>
+
+    <div class="page-grid">
+      <section class="card">
+        <div class="card-head"><div><h3>Tambah pengeluaran</h3><p class="muted small">Isi nominal dan kategori.</p></div></div>
+        <form id="expenseForm" class="request-form">
+          <label class="field"><span>Tanggal</span><input type="date" id="expenseDay" name="day" required></label>
+          <label class="field"><span>Kategori</span>
+            <select id="expenseCategory" name="category">
+              <option value="Makan">Makan</option>
+              <option value="Transport">Transport</option>
+              <option value="Belanja">Belanja</option>
+              <option value="Tagihan">Tagihan</option>
+              <option value="Kesehatan">Kesehatan</option>
+              <option value="Lainnya">Lainnya</option>
+            </select>
+          </label>
+          <label class="field"><span>Nominal (Rp)</span><input type="number" id="expenseAmount" name="amount" min="1" step="1" placeholder="Contoh: 25000" required></label>
+          <label class="field"><span>Catatan</span><textarea id="expenseNote" name="note" rows="2" placeholder="Opsional"></textarea></label>
+          <p id="expenseError" class="form-error hidden"></p>
+          <div class="modal-actions">
+            <span></span>
+            <button type="submit" class="btn btn-primary" id="expenseSubmit">Simpan catatan</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div><h3>Riwayat pengeluaran</h3><p class="muted small">Catatan terbaru Anda.</p></div>
+          <div class="expense-head-actions">
+            <input type="month" id="expenseMonth" class="month-input" aria-label="Filter bulan">
+            <button type="button" class="btn btn-ghost btn-sm" id="expenseRefresh">Muat ulang</button>
+          </div>
+        </div>
+        <div id="expenseList" class="page-list"><p class="empty-state">Memuat data...</p></div>
+      </section>
+    </div>
   </div>
 
 
