@@ -1814,13 +1814,13 @@
 
   /* ------------------------------ Dracin (Melolo-style) ----------------------------- */
 
-  // Katalog dracin. `yt` = ID YouTube resmi yang bisa diputar langsung (embed).
-  // Hanya isi `yt` dengan ID yang sudah terverifikasi bisa di-embed.
-  // Untuk judul tanpa `yt`, pemutar memuat hasil pencarian YouTube (embed search) agar tetap bisa diputar di website.
+  // Katalog dracin. `yt` = ID YouTube yang bisa diputar langsung (embed).
+  // Catatan: beberapa pemilik video menonaktifkan embed; untuk itu sediakan tombol "Buka di YouTube" & input tempel link.
+  // Untuk judul tanpa `yt`, kita buka hasil pencarian YouTube dan user bisa tempel linknya untuk diputar di sini.
   const DRACIN_CATALOG = [
+    { id: 'the-untamed', title: 'The Untamed', year: 2019, genre: 'Aksi / Xianxia', tag: 'aksi', eps: 50, rating: '9.1', hot: true, desc: 'Petualangan kultivator Wei Wuxian dan Lan Wangji.', poster: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=400&h=600&fit=crop', q: 'The Untamed episode 1 eng sub', yt: 'BfKhREVFLkQ' },
     { id: 'hidden-love', title: 'Hidden Love', year: 2023, genre: 'Romantis', tag: 'romantis', eps: 25, rating: '9.0', hot: true, desc: 'Kisah cinta manis antara Sang Zhi dan Duan Jiaxu.', poster: 'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=400&h=600&fit=crop', q: 'Hidden Love Zhao Lusi episode 1 eng sub' },
     { id: 'love-between-fairy', title: 'Love Between Fairy and Devil', year: 2022, genre: 'Fantasi / Romantis', tag: 'romantis', eps: 36, rating: '8.9', hot: true, desc: 'Peri kecil dan iblis agung terjebak takdir cinta.', poster: 'https://images.unsplash.com/photo-1528164344705-47542687000d?w=400&h=600&fit=crop', q: 'Love Between Fairy and Devil episode 1 eng sub' },
-    { id: 'the-untamed', title: 'The Untamed', year: 2019, genre: 'Aksi / Xianxia', tag: 'aksi', eps: 50, rating: '9.1', hot: true, desc: 'Petualangan kultivator Wei Wuxian dan Lan Wangji.', poster: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=400&h=600&fit=crop', q: 'The Untamed episode 1 eng sub', yt: 'MRc2oD6wweM' },
     { id: 'story-of-kunning', title: 'Story of Kunning Palace', year: 2023, genre: 'Kerajaan / Romantis', tag: 'kerajaan', eps: 38, rating: '8.7', hot: true, desc: 'Ratu yang bangkit kembali untuk mengubah nasibnya.', poster: 'https://images.unsplash.com/photo-1523730205978-59fd1b2965e3?w=400&h=600&fit=crop', q: 'Story of Kunning Palace episode 1 eng sub' },
     { id: 'my-boss', title: 'My Boss', year: 2024, genre: 'CEO / Romantis', tag: 'ceo', eps: 36, rating: '8.5', hot: false, desc: 'Pengacara muda dan bos dingin yang perlahan jatuh cinta.', poster: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?w=400&h=600&fit=crop', q: 'My Boss chinese drama episode 1 eng sub' },
     { id: 'derailment', title: 'Derailment', year: 2023, genre: 'Modern / Misteri', tag: 'romantis', eps: 30, rating: '8.6', hot: false, desc: 'Gadis kaya terlempar ke kehidupan paralel yang misterius.', poster: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=400&h=600&fit=crop', q: 'Derailment chinese drama episode 1 eng sub' },
