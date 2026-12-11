@@ -1901,7 +1901,7 @@
     }
   }
 
-    function normalizeKomikUrl(input) {
+  function normalizeKomikUrl(input) {
     const raw = String(input || '').trim();
     if (!raw) return null;
     if (/^https?:\/\//i.test(raw)) return raw;
@@ -1909,21 +1909,10 @@
     return null;
   }
 
-  function openKomikUrl(input, meta) {
-    const url = normalizeKomikUrl(input);
-    if (!url) { toast('Link komik tidak valid. Tempel link yang benar (https://...).', 'error'); return false; }
+  function showKomikReader(url, meta) {
     const reader = document.getElementById('komikReader');
     const empty = document.getElementById('komikReaderEmpty');
-    if (reader) { reader.src = url; reader.classList.remove('hidden'); }
-    if (empty) empty.classList.add('hidden');
-    setKomikOpenButton(url, (meta && meta.openLabel) || 'Buka Sumber');
-    if (meta && meta.title) setKomikNow(meta.title, meta.sub || 'Membuka sumber komik');
-    return true;
-  }
-
-  function showKomikFallback(url, meta) {
-    const reader = document.getElementById('komikReader');
-    const empty = document.getElementById('komikReaderEmpty');
+    const safeUrl = normalizeKomikUrl(url);
     if (reader) { reader.removeAttribute('src'); reader.classList.add('hidden'); }
     if (empty) {
       empty.classList.remove('hidden');
@@ -1931,17 +1920,44 @@
       const icon = document.createElement('div');
       icon.className = 'dracin-empty-icon';
       icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
-      empty.append(icon, el('span', null, (meta && meta.msg) || 'Klik tombol di bawah untuk membaca di sumber.'));
-      if (url) {
+      const msg = el('span', null, (meta && meta.msg) || 'Klik tombol di bawah untuk membaca komik di sumber aslinya (buka normal di web).');
+      empty.append(icon, msg);
+      if (safeUrl) {
         const btn = document.createElement('a');
-        btn.className = 'btn btn-primary btn-sm';
-        btn.href = url; btn.target = '_blank'; btn.rel = 'noopener noreferrer';
-        btn.textContent = (meta && meta.btnText) || 'Buka Sumber';
+        btn.className = 'btn btn-primary';
+        btn.href = safeUrl;
+        btn.target = '_blank';
+        btn.rel = 'noopener noreferrer';
+        btn.textContent = (meta && meta.btnText) || 'Baca Sekarang';
+        btn.style.marginTop = '4px';
         empty.append(btn);
+        const hint = el('span', 'muted small', 'Komik akan dibuka di tab baru agar tampil normal.');
+        hint.style.marginTop = '4px';
+        empty.append(hint);
       }
     }
-    setKomikOpenButton(url || null, 'Buka Sumber');
-    if (meta && meta.title) setKomikNow(meta.title, meta.sub || 'Buka sumber untuk membaca');
+    setKomikOpenButton(safeUrl, (meta && meta.openLabel) || 'Buka Sumber');
+    if (meta && meta.title) setKomikNow(meta.title, meta.sub || 'Siap dibaca');
+  }
+
+  function openKomikTab(url, meta) {
+    const safeUrl = normalizeKomikUrl(url);
+    if (!safeUrl) { toast('Link komik tidak valid.', 'error'); return false; }
+    showKomikReader(safeUrl, meta);
+    const win = window.open(safeUrl, '_blank', 'noopener');
+    if (!win) {
+      toast('Popup diblokir browser. Klik tombol "Buka Sumber" untuk membuka komik.', 'info');
+    }
+    return true;
+  }
+
+  function openKomikUrl(input, meta, opts) {
+    const url = normalizeKomikUrl(input);
+    if (!url) { toast('Link komik tidak valid. Tempel link yang benar (https://...).', 'error'); return false; }
+    const openNewTab = !opts || opts.openNewTab !== false;
+    if (openNewTab) return openKomikTab(url, meta);
+    showKomikReader(url, meta);
+    return true;
   }
 
   function selectKomik(id) {
@@ -1953,8 +1969,14 @@
     setKomikNow(d.title, d.genre + ' ? ' + d.chapters + ' chapter ? ' + d.source);
     const searchLink = document.getElementById('komikKomikuSearchLink');
     if (searchLink) searchLink.href = 'https://komiku.id/?s=' + encodeURIComponent(d.title) + '&post_type=manga';
-    // coba buka langsung di iframe; jika situs blokir iframe user bisa klik "Buka Sumber"
-    openKomikUrl(d.readUrl, { title: d.title, sub: d.genre + ' ? Sumber: ' + d.source, openLabel: 'Buka di ' + d.source });
+    // Buka normal via tab baru / tombol (iframe sering diblokir oleh situs komik).
+    showKomikReader(d.readUrl, {
+      title: d.title,
+      sub: d.genre + ' ? Sumber: ' + d.source,
+      msg: 'Siap baca "' + d.title + '". Klik tombol di bawah untuk membuka komik secara normal.',
+      btnText: 'Baca di ' + (d.source || 'Sumber'),
+      openLabel: 'Buka di ' + (d.source || 'Sumber')
+    });
   }
 
   function renderKomikChapters(d) {
@@ -1969,6 +1991,20 @@
     info.append(el('p', 'muted small', d.genre + ' ? ' + d.chapters + ' chapter ? Rating ' + d.rating));
     wrap.append(info);
 
+    const readNow = document.createElement('a');
+    readNow.className = 'btn btn-primary';
+    readNow.href = d.readUrl;
+    readNow.target = '_blank';
+    readNow.rel = 'noopener noreferrer';
+    readNow.textContent = 'Baca Sekarang di ' + (d.source || 'Sumber');
+    readNow.style.margin = '10px 0';
+    readNow.style.display = 'inline-flex';
+    readNow.addEventListener('click', () => {
+      setKomikNow(d.title, 'Dibuka di ' + (d.source || 'sumber'));
+      setKomikOpenButton(d.readUrl, 'Buka di ' + (d.source || 'Sumber'));
+    });
+    wrap.append(readNow);
+
     const epLabel = el('p', 'dracin-ep-label', 'Buka chapter:');
     wrap.append(epLabel);
 
@@ -1981,17 +2017,21 @@
       btn.textContent = String(i);
       btn.title = 'Chapter ' + i;
       btn.addEventListener('click', () => {
-        // arahkan ke halaman sumber komik / pencarian chapter (legal source)
-        const q = d.title + ' chapter ' + i;
-        const url = d.readUrl || ('https://komiku.id/?s=' + encodeURIComponent(q) + '&post_type=manga');
-        openKomikUrl(url, { title: d.title + ' - Chapter ' + i, sub: 'Sumber: ' + d.source + ' (pilih chapter di halaman sumber)', openLabel: 'Buka di ' + d.source });
-        toast('Membuka halaman sumber. Pilih Chapter ' + i + ' di sana.', 'info');
+        // Buka halaman chapter di tab baru agar tampil normal.
+        const chapterUrl = chapterUrlForKomik(d, i);
+        openKomikTab(chapterUrl, {
+          title: d.title + ' - Chapter ' + i,
+          sub: 'Dibuka di tab baru (' + (d.source || 'sumber') + ')',
+          msg: 'Membuka ' + d.title + ' Chapter ' + i + '. Jika tab baru tidak muncul, klik tombol di bawah.',
+          btnText: 'Buka Chapter ' + i,
+          openLabel: 'Buka Chapter ' + i
+        });
       });
       grid.append(btn);
     }
     wrap.append(grid);
 
-    const more = el('p', 'muted small', 'Pilih nomor chapter lalu buka di sumber untuk membaca chapter yang diinginkan.');
+    const more = el('p', 'muted small', 'Chapter dibuka di tab baru supaya komik tampil normal di web.');
     more.style.marginTop = '10px';
     wrap.append(more);
 
@@ -2015,6 +2055,25 @@
     }
     platforms.append(row);
     wrap.append(platforms);
+  }
+
+  function chapterUrlForKomik(d, chapter) {
+    // MANGA Plus / Webtoon tidak punya pola URL chapter publik yang stabil -> buka halaman judul.
+    if (!d || !d.readUrl) return 'https://komiku.id/?s=' + encodeURIComponent((d && d.title) || '') + '&post_type=manga';
+    const src = String(d.source || '').toLowerCase();
+    if (src.includes('webtoon') || src.includes('manga plus') || src.includes('mangaplus')) {
+      return d.readUrl;
+    }
+    // Kiryuu / Komiku: coba pola chapter umum, tetap aman jika user dialihkan.
+    try {
+      const u = new URL(d.readUrl);
+      const base = u.origin + u.pathname.replace(/\/$/, '');
+      if (u.hostname.includes('kiryuu')) return base + '/chapter-' + chapter + '/';
+      if (u.hostname.includes('komiku')) return base + '/chapter-' + chapter + '/';
+      return d.readUrl;
+    } catch {
+      return d.readUrl;
+    }
   }
 
   let komikBound = false;
