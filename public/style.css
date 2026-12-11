@@ -2592,3 +2592,31 @@ select:focus {
 .expense-del { width:34px; height:34px; border:1px solid #fee2e2; background:#fff; color:#e11d48; border-radius:10px; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto; }
 .expense-del:hover { background:#fff1f2; }
 .expense-del svg { width:16px; height:16px; }
+
+/* Dracin */
+.dracin-search-row { display:flex; gap:10px; align-items:center; }
+.dracin-input { flex:1; min-width:0; height:44px; padding:0 14px; border:1px solid #dbe2ee; border-radius:12px; background:#f8fafc; color:#0f172a; font:inherit; font-size:13px; outline:none; }
+.dracin-input:focus { border-color:#818cf8; background:#fff; box-shadow:0 0 0 3px rgba(99,102,241,0.1); }
+.dracin-chips { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.dracin-chip { padding:8px 12px; border:1px solid #e2e8f0; background:#fff; color:#475569; border-radius:999px; font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+.dracin-chip:hover { border-color:#c7d2fe; color:#4f46e5; background:#eef2ff; }
+.dracin-platform-links { margin-top:14px; display:flex; flex-direction:column; gap:8px; }
+.dracin-platform-link-row { display:flex; gap:8px; flex-wrap:wrap; }
+.dracin-platform-link { display:inline-flex; align-items:center; padding:8px 12px; border-radius:10px; background:#f1f5f9; border:1px solid #e2e8f0; color:#334155; font-size:12px; font-weight:700; text-decoration:none; }
+.dracin-platform-link:hover { background:#eef2ff; border-color:#c7d2fe; color:#4f46e5; }
+.dracin-platform-grid { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:12px; }
+.dracin-platform-card { display:flex; gap:12px; align-items:center; padding:14px; border:1px solid #e8edf5; border-radius:14px; background:#fbfcfe; text-decoration:none; color:inherit; transition:transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.dracin-platform-card:hover { transform:translateY(-1px); border-color:#c7d2fe; box-shadow:0 10px 24px -18px rgba(79,70,229,0.45); }
+.dracin-platform-icon { width:46px; height:46px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:900; flex:0 0 auto; }
+.dracin-platform-card strong { display:block; font-size:14px; color:#0f172a; margin-bottom:2px; }
+.dracin-platform-card span { display:block; font-size:12px; color:#64748b; line-height:1.45; }
+.dracin-player-wrap { margin-top:14px; border-radius:16px; overflow:hidden; background:#0f172a; border:1px solid #e2e8f0; min-height:220px; }
+.dracin-player-empty { min-height:260px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:24px; color:#94a3b8; text-align:center; font-size:13px; line-height:1.6; }
+.dracin-player-empty svg { width:46px; height:46px; color:#64748b; }
+.dracin-player { width:100%; aspect-ratio:16/9; border:0; display:block; background:#000; }
+.dracin-player.hidden { display:none; }
+@media (max-width: 720px) {
+  .dracin-search-row { flex-direction:column; align-items:stretch; }
+  .dracin-platform-grid { grid-template-columns: 1fr; }
+  .dracin-player-empty { min-height:200px; }
+}

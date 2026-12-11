@@ -1812,6 +1812,107 @@
     if (monthInput) monthInput.addEventListener('change', () => loadExpenses());
   }
 
+  /* ------------------------------ Dracin ----------------------------- */
+
+  function dracinPlatforms(query) {
+    const q = encodeURIComponent(query || 'drama china sub indo');
+    return [
+      { name: 'WeTV', url: `https://wetv.vip/id/search?keyword=${q}` },
+      { name: 'iQIYI', url: `https://www.iq.com/search?query=${q}` },
+      { name: 'Viu', url: `https://www.viu.com/ott/id/id/search?keyword=${q}` },
+      { name: 'YouTube', url: `https://www.youtube.com/results?search_query=${q}` },
+      { name: 'Bstation', url: `https://www.bilibili.tv/id/search?keyword=${q}` },
+    ];
+  }
+
+  function renderDracinPlatformLinks(query) {
+    const wrap = document.getElementById('dracinPlatformLinks');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const label = el('span', 'muted small', `Buka hasil pencarian "${query}" di:`);
+    wrap.append(label);
+    const links = el('div', 'dracin-platform-link-row');
+    for (const p of dracinPlatforms(query)) {
+      const a = document.createElement('a');
+      a.className = 'dracin-platform-link';
+      a.href = p.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = p.name;
+      links.append(a);
+    }
+    wrap.append(links);
+  }
+
+  function parseYoutubeId(input) {
+    const raw = String(input || '').trim();
+    if (!raw) return null;
+    // direct ID
+    if (/^[a-zA-Z0-9_-]{11}$/.test(raw)) return raw;
+    let url;
+    try { url = new URL(raw); } catch { return null; }
+    const host = url.hostname.replace(/^www\./, '').replace(/^m\./, '');
+    if (host === 'youtu.be') {
+      const id = url.pathname.split('/').filter(Boolean)[0];
+      return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      const v = url.searchParams.get('v');
+      if (/^[a-zA-Z0-9_-]{11}$/.test(v || '')) return v;
+      const parts = url.pathname.split('/').filter(Boolean);
+      const idx = parts.findIndex((p) => ['embed', 'shorts', 'v', 'live'].includes(p));
+      if (idx >= 0 && /^[a-zA-Z0-9_-]{11}$/.test(parts[idx + 1] || '')) return parts[idx + 1];
+    }
+    return null;
+  }
+
+  function playDracinYoutube(input) {
+    const id = parseYoutubeId(input);
+    const player = document.getElementById('dracinPlayer');
+    const empty = document.getElementById('dracinPlayerEmpty');
+    if (!id) {
+      toast('Link/ID YouTube tidak valid. Tempel link YouTube yang benar.', 'error');
+      return;
+    }
+    const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(id)}?rel=0&modestbranding=1`;
+    if (player) {
+      player.src = src;
+      player.classList.remove('hidden');
+    }
+    if (empty) empty.classList.add('hidden');
+  }
+
+  function bindDracin() {
+    const queryInput = document.getElementById('dracinQuery');
+    const searchBtn = document.getElementById('dracinSearchBtn');
+    const playBtn = document.getElementById('dracinPlayBtn');
+    const urlInput = document.getElementById('dracinYoutubeUrl');
+
+    const doSearch = () => {
+      const q = (queryInput?.value || '').trim() || 'drama china sub indo';
+      renderDracinPlatformLinks(q);
+      // default buka YouTube search di tab baru agar langsung ada hasil
+      window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, '_blank', 'noopener');
+    };
+
+    if (searchBtn) searchBtn.addEventListener('click', doSearch);
+    if (queryInput) queryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } });
+
+    $$('.dracin-chip[data-q]').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const q = chip.getAttribute('data-q') || chip.textContent || '';
+        if (queryInput) queryInput.value = q;
+        renderDracinPlatformLinks(q);
+      });
+    });
+
+    if (playBtn) playBtn.addEventListener('click', () => playDracinYoutube(urlInput?.value || ''));
+    if (urlInput) urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); playDracinYoutube(urlInput.value); } });
+
+    // default links
+    renderDracinPlatformLinks('drama china sub indo terbaru');
+  }
+
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
   const appPages = $$('.app-page[data-page]');
@@ -1826,7 +1927,7 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (name === 'news') loadNews();
     else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
-    else if (name !== 'attendance') loadServicePage(name);
+    else if (name !== 'attendance' && name !== 'dracin') loadServicePage(name);
   }
 
   menuButtons.forEach((btn) => {
@@ -1889,6 +1990,7 @@
   }
 
   bindExpenseForm();
+  bindDracin();
   const newsRefresh = document.getElementById('newsRefresh');
   if (newsRefresh) newsRefresh.addEventListener('click', () => loadNews());
 
