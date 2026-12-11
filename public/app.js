@@ -2099,8 +2099,9 @@
   function ensureDracinReady() {
     bindDracin();
     // auto pilih & putar pertama kali dibuka agar langsung bisa ditonton
-    if (!dracinState.selected && DRACIN_CATALOG[0]) {
-      selectDracin(DRACIN_CATALOG[0].id);
+    if (!dracinState.selected) {
+      const firstPlayable = DRACIN_CATALOG.find((d) => d.yt) || DRACIN_CATALOG[0];
+      if (firstPlayable) selectDracin(firstPlayable.id);
     }
   }
 
