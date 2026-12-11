@@ -1935,7 +1935,10 @@
       toast('Link/ID YouTube tidak valid. Tempel link YouTube yang benar.', 'error');
       return false;
     }
-    const src = `https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&modestbranding=1&playsinline=1`;
+    const origin = (typeof location !== 'undefined' && location.origin && location.origin !== 'null')
+      ? `&origin=${encodeURIComponent(location.origin)}`
+      : '';
+    const src = `https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1${origin}`;
     return playDracinEmbedSrc(src, { ...meta, watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` });
   }
 
