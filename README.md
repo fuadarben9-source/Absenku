@@ -21,6 +21,10 @@ Tersedia dua cara menjalankan:
 - Selfie langsung dari kamera (tersedia fallback unggah foto).
 - Deteksi GPS real-time, jarak ke kantor, dan validasi radius di server.
 - Ringkasan kehadiran bulan ini, status terlambat, dan riwayat 7 hari.
+- Ajukan cuti, lembur, dan dinas luar serta pantau status persetujuannya.
+- Slip gaji, catatan pengeluaran pribadi, dan chat internal dengan admin.
+- **Berita & info pasar:** harga bahan pokok (beras, cabai, dll.) sesuai GPS kota/kabupaten, cuaca, harga emas, dan saham.
+- **Asisten AbsenKu:** pusat bantuan yang menjawab pertanyaan seputar absensi, cuti, slip gaji, dan fitur lain langsung di aplikasi.
 - Tampilan responsif untuk HP maupun desktop.
 
 **Admin**

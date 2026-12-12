@@ -4,9 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#4338ca">
+  <meta name="color-scheme" content="light">
   <title>AbsenKu — Absensi Selfie &amp; GPS</title>
   <meta name="description" content="Aplikasi absensi karyawan dengan verifikasi selfie dan lokasi GPS.">
+  <meta property="og:title" content="AbsenKu — Absensi Selfie &amp; GPS">
+  <meta property="og:description" content="Absen masuk dan keluar dengan selfie dan verifikasi lokasi GPS. Cek cuti, lembur, slip gaji, dan harga bahan pokok.">
+  <meta property="og:type" content="website">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AbsenKu">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/favicon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -108,6 +118,9 @@
         <strong id="userName">—</strong>
         <span id="userNip">NIP —</span>
       </div>
+      <button id="helpBtn" class="icon-btn" title="Bantuan" aria-label="Buka asisten bantuan">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.4 2.3c-.6.3-.9.8-.9 1.5v.7"/><circle cx="12" cy="17" r="1"/></svg>
+      </button>
       <button id="logoutBtn" class="icon-btn" title="Keluar" aria-label="Keluar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
       </button>
@@ -142,6 +155,10 @@
     <button type="button" class="app-menu-item" data-menu="expense">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-1"/><path d="M16 12h6v4h-6a2 2 0 1 1 0-4Z"/></svg>
       <span>Catatan</span>
+    </button>
+    <button type="button" class="app-menu-item" data-menu="assistant">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></svg>
+      <span>Asisten</span>
     </button>
   </nav>
 
@@ -508,6 +525,58 @@
         </div>
         <div id="expenseList" class="page-list"><p class="empty-state">Memuat data...</p></div>
       </section>
+    </div>
+  </div>
+
+  <!-- ===================== PAGE: ASISTEN ===================== -->
+  <div class="app-page hidden" data-page="assistant">
+    <section class="page-hero">
+      <div class="page-hero-copy">
+        <p class="eyebrow">Pusat bantuan</p>
+        <h1 class="page-title">Asisten AbsenKu</h1>
+        <p class="page-subtitle">Tanya seputar absensi, cuti, lembur, slip gaji, atau fitur lainnya. Jawaban langsung menyesuaikan data Anda.</p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-back="attendance">Kembali ke Absensi</button>
+    </section>
+
+    <div class="assistant-grid">
+      <section class="card assistant-chat-card">
+        <div class="card-head">
+          <div class="card-title">
+            <span class="icon-chip" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></svg>
+            </span>
+            <div>
+              <h3>Asisten</h3>
+              <p class="muted small">Siap membantu kapan saja</p>
+            </div>
+          </div>
+          <span class="badge badge-success">Online</span>
+        </div>
+
+        <div id="assistantMessages" class="assistant-messages" role="log" aria-live="polite"></div>
+
+        <div class="assistant-chips" id="assistantChips" aria-label="Pertanyaan cepat"></div>
+
+        <form id="assistantForm" class="assistant-form">
+          <input id="assistantInput" type="text" maxlength="300" autocomplete="off" placeholder="Tulis pertanyaan, mis. cara ajukan cuti" aria-label="Pertanyaan untuk asisten">
+          <button type="submit" class="btn btn-primary" id="assistantSend" aria-label="Kirim pertanyaan">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>
+            <span class="assistant-send-label">Kirim</span>
+          </button>
+        </form>
+        <p class="assistant-disclaimer">Asisten menjawab dari panduan aplikasi. Untuk masalah akun, hubungi admin lewat Chat Internal.</p>
+      </section>
+
+      <aside class="card assistant-context-card">
+        <div class="card-head">
+          <div><h3>Ringkasan Anda</h3><p class="muted small">Jawaban disesuaikan dengan data ini.</p></div>
+        </div>
+        <div id="assistantFacts" class="assistant-facts">
+          <p class="empty-state">Memuat data…</p>
+        </div>
+        <div class="assistant-links" id="assistantLinks"></div>
+      </aside>
     </div>
   </div>
 

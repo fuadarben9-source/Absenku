@@ -34,6 +34,7 @@
     userNip: $('#userNip'),
     userInitial: $('#userInitial'),
     logoutBtn: $('#logoutBtn'),
+    helpBtn: $('#helpBtn'),
     clock: $('#clock'),
     todayLabel: $('#todayLabel'),
     statusBadge: $('#statusBadge'),
@@ -85,25 +86,39 @@
   /* ------------------------------ Helper ------------------------------ */
 
   async function api(path, { method = 'GET', body } = {}) {
-    const response = await fetch(path, {
-      method,
-      credentials: 'same-origin',
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    let data = {};
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), body ? 45000 : 20000);
     try {
-      data = await response.json();
-    } catch {
-      /* respons tanpa JSON */
-    }
-    if (!response.ok) {
-      const error = new Error(data.error || `Terjadi kesalahan (${response.status}).`);
-      error.status = response.status;
-      error.data = data;
+      const response = await fetch(path, {
+        method,
+        credentials: 'same-origin',
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        /* respons tanpa JSON */
+      }
+      if (!response.ok) {
+        const error = new Error(data.error || `Terjadi kesalahan (${response.status}).`);
+        error.status = response.status;
+        error.data = data;
+        throw error;
+      }
+      return data;
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        const timeoutError = new Error('Koneksi terlalu lama. Periksa jaringan lalu coba lagi.');
+        timeoutError.status = 0;
+        throw timeoutError;
+      }
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    return data;
   }
 
   function el(tag, className, text) {
@@ -237,6 +252,11 @@
     endCallLocal(false);
     setChatOpen(false);
     chatLastId = 0; chatUnread = 0; renderChatBadge();
+    newsCache = null;
+    foodCache = null;
+    serviceCache.clear();
+    assistantMessages = [];
+    assistantGreeted = false;
   }
 
   function showApp() {
@@ -342,6 +362,8 @@
 
   function setPhoto(elImg, photo) {
     if (photo) {
+      elImg.loading = 'lazy';
+      elImg.decoding = 'async';
       elImg.src = photo;
       elImg.classList.remove('hidden');
     } else {
@@ -437,6 +459,8 @@
       for (const record of [item.checkIn, item.checkOut]) {
         if (record?.photo) {
           const img = el('img');
+          img.loading = 'lazy';
+          img.decoding = 'async';
           img.src = record.photo;
           img.alt = 'Foto absensi';
           thumbs.append(img);
@@ -1553,6 +1577,21 @@
   }
   function stopChatBackgroundPoll() { if (chatBgTimer) { clearInterval(chatBgTimer); chatBgTimer = null; } }
 
+  // Hemat baterai & kuota: hentikan polling saat tab tidak terlihat.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopChatPolling();
+      stopChatBackgroundPoll();
+      return;
+    }
+    if (!state.employee) return;
+    if (chatVisible()) {
+      loadChat({ append: true }).then(() => startChatPolling());
+    } else {
+      startChatBackgroundPoll();
+    }
+  });
+
 
 
   /* ------------------------------ Berita / pasar ----------------------------- */
@@ -1685,6 +1724,10 @@
 
   let newsCoordsCache = null;
   let newsLocationAsked = false;
+  const NEWS_TTL_MS = 5 * 60 * 1000;
+  const FOOD_TTL_MS = 10 * 60 * 1000;
+  let newsCache = null;
+  let foodCache = null;
 
   function getNewsCoords() {
     return new Promise((resolve) => {
@@ -1802,11 +1845,22 @@
     if (meta) meta.textContent = [dateLabel, countLabel, `Sumber: ${food.source || 'PIHPS Bank Indonesia'}`, note.trim()].filter(Boolean).join(' · ');
   }
 
-  async function loadFoodPrices() {
+  async function loadFoodPrices(force = false) {
     const wrap = document.getElementById('newsFoodPrices');
     const detailsWrap = document.getElementById('newsFoodDetails');
     const loc = document.getElementById('newsFoodLoc');
     const badge = document.getElementById('newsFoodBadge');
+    const keyFor = (coords) => (coords ? `${coords.lat.toFixed(3)},${coords.lng.toFixed(3)}` : 'none');
+    const cachedFor = (key) =>
+      !force && foodCache && foodCache.key === key && Date.now() - foodCache.at < FOOD_TTL_MS
+        ? foodCache.data
+        : null;
+
+    if (newsCoordsCache) {
+      const early = cachedFor(keyFor(newsCoordsCache));
+      if (early) { renderFoodPrices(early); return; }
+    }
+
     if (loc) loc.textContent = 'Menyesuaikan lokasi GPS Anda...';
     if (badge) { badge.textContent = 'Memuat'; badge.className = 'badge badge-neutral'; }
     if (wrap) wrap.replaceChildren(el('p', 'empty-state', 'Memuat harga bahan pokok...'));
@@ -1820,9 +1874,14 @@
       newsCoordsCache = await getNewsCoords();
     }
     const coords = newsCoordsCache;
+    const key = keyFor(coords);
+    const cached = cachedFor(key);
+    if (cached) { renderFoodPrices(cached); return; }
+
     const qs = coords ? `?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}` : '';
     try {
       const food = await api('/api/news/food-prices' + qs);
+      foodCache = { at: Date.now(), key, data: food };
       renderFoodPrices(food);
     } catch (error) {
       if (error.status === 401) { showLogin(); return; }
@@ -1830,8 +1889,21 @@
     }
   }
 
-  async function loadNews() {
-    loadFoodPrices();
+  function renderNews(data) {
+    renderWeather(data.weather);
+    renderMarketList('newsCommodities', data.commodities || []);
+    renderMarketList('newsIndo', data.indoStocks || []);
+    renderMarketList('newsUS', data.usStocks || []);
+    renderAnalysis(data);
+  }
+
+  async function loadNews(force = false) {
+    if (!force && newsCache && Date.now() - newsCache.at < NEWS_TTL_MS) {
+      loadFoodPrices();
+      renderNews(newsCache.data);
+      return;
+    }
+    loadFoodPrices(force);
     const weatherEl = document.getElementById('newsWeather');
     if (weatherEl) weatherEl.replaceChildren(el('p', 'empty-state', 'Memuat cuaca...'));
     ['newsCommodities','newsIndo','newsUS'].forEach((id) => {
@@ -1841,11 +1913,8 @@
     if (analysisEl) analysisEl.replaceChildren(el('p', 'empty-state', 'Memuat analisa...'));
     try {
       const data = await api('/api/news');
-      renderWeather(data.weather);
-      renderMarketList('newsCommodities', data.commodities || []);
-      renderMarketList('newsIndo', data.indoStocks || []);
-      renderMarketList('newsUS', data.usStocks || []);
-      renderAnalysis(data);
+      newsCache = { at: Date.now(), data };
+      renderNews(data);
     } catch (error) {
       if (error.status === 401) { showLogin(); return; }
       if (weatherEl) weatherEl.replaceChildren(el('p', 'empty-state', error.message));
@@ -1973,6 +2042,7 @@
     setActiveMenu(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (name === 'news') loadNews();
+    else if (name === 'assistant') openAssistant();
     else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
     else if (name !== 'attendance') loadServicePage(name);
   }
@@ -2004,26 +2074,40 @@
     }
   }
 
-  async function loadServicePage(kind) {
+  const serviceCache = new Map();
+  const SERVICE_TTL_MS = 60 * 1000;
+
+  function renderServiceItems(kind, items) {
+    const list = document.getElementById(kind + 'List');
+    if (kind === 'payslip') {
+      const total = document.getElementById('payslipStatTotal');
+      const latest = document.getElementById('payslipStatLatest');
+      if (total) total.textContent = String(items.length);
+      if (latest) latest.textContent = items[0] ? formatPeriod(items[0].period) : '-';
+      if (list) list.replaceChildren(renderPayslips(items));
+      return;
+    }
+    setStats(kind, items);
+    const formWrap = document.getElementById(kind + 'FormWrap');
+    if (formWrap) formWrap.replaceChildren(buildServiceForm(kind, () => loadServicePage(kind, true)));
+    if (list) list.replaceChildren(renderRequestList(items, kind));
+  }
+
+  async function loadServicePage(kind, force = false) {
     const meta = SERVICE_META[kind];
     if (!meta) return;
+    const cached = serviceCache.get(kind);
+    if (!force && cached && Date.now() - cached.at < SERVICE_TTL_MS) {
+      renderServiceItems(kind, cached.items);
+      return;
+    }
     const list = document.getElementById(kind + 'List');
     if (list) list.replaceChildren(el('p', 'empty-state', 'Memuat data...'));
     try {
       const data = await api(meta.endpoint);
       const items = Array.isArray(data.items) ? data.items : [];
-      if (kind === 'payslip') {
-        const total = document.getElementById('payslipStatTotal');
-        const latest = document.getElementById('payslipStatLatest');
-        if (total) total.textContent = String(items.length);
-        if (latest) latest.textContent = items[0] ? formatPeriod(items[0].period) : '-';
-        if (list) list.replaceChildren(renderPayslips(items));
-      } else {
-        setStats(kind, items);
-        const formWrap = document.getElementById(kind + 'FormWrap');
-        if (formWrap) formWrap.replaceChildren(buildServiceForm(kind, () => loadServicePage(kind)));
-        if (list) list.replaceChildren(renderRequestList(items, kind));
-      }
+      serviceCache.set(kind, { at: Date.now(), items });
+      renderServiceItems(kind, items);
     } catch (error) {
       if (error.status === 401) { showLogin(); return; }
       if (list) list.replaceChildren(el('p', 'empty-state', error.message));
@@ -2033,12 +2117,304 @@
   const refreshMap = { leave:'leave', overtime:'overtime', trip:'trip', payslip:'payslip' };
   for (const [id, kind] of Object.entries(refreshMap)) {
     const btn = document.getElementById(id + 'Refresh');
-    if (btn) btn.addEventListener('click', () => loadServicePage(kind));
+    if (btn) btn.addEventListener('click', () => loadServicePage(kind, true));
   }
+
+  /* ------------------------------ Asisten ----------------------------- */
+
+  let assistantMessages = [];
+  let assistantGreeted = false;
+
+  const ASSISTANT_CHIPS = [
+    'Cara absen',
+    'Lupa PIN',
+    'Aturan cuti',
+    'Radius kantor',
+    'Slip gaji',
+    'Harga bahan pokok',
+  ];
+
+  const ASSISTANT_LINKS = [
+    ['Absensi', 'attendance'],
+    ['Cuti', 'leave'],
+    ['Lembur', 'overtime'],
+    ['Dinas Luar', 'trip'],
+    ['Slip Gaji', 'payslip'],
+    ['Berita', 'news'],
+    ['Catatan', 'expense'],
+  ];
+
+  function assistantOfficeName() {
+    return state.office?.name || 'kantor Anda';
+  }
+
+  function assistantGreeting() {
+    const name = state.employee?.name ? `, ${state.employee.name.split(' ')[0]}` : '';
+    return `Halo${name}! Saya asisten AbsenKu. Saya bisa membantu soal absensi, cuti, lembur, dinas luar, slip gaji, harga bahan pokok, dan keamanan akun. Pilih pertanyaan cepat di bawah atau tulis pertanyaan Anda.`;
+  }
+
+  function assistantAnswer(raw) {
+    const q = String(raw || '').toLowerCase();
+    const office = state.office;
+    const radius = office ? `${office.radius_m} m` : 'radius kantor';
+    const hours = office ? `${office.work_start}–${office.work_end}` : 'jam kerja kantor';
+    const tz = office?.timezone || 'zona waktu kantor';
+
+    if (/^(halo|hai|hi|hello|pagi|siang|sore|malam|assalamualaikum)/.test(q)) {
+      return { text: assistantGreeting() };
+    }
+    if (q.includes('terima kasih') || q.includes('makasih') || q.includes('thanks')) {
+      return { text: 'Sama-sama! Kalau ada yang masih bingung, tanya lagi saja atau hubungi admin lewat Chat Internal.', actions: [{ label: 'Buka Chat Internal', chat: true }] };
+    }
+
+    const intents = [
+      {
+        keywords: ['lupa pin', 'reset pin', 'ganti pin', 'pin', 'sandi', 'password'],
+        answer: () => ({
+          text: `PIN Anda diatur oleh admin kantor dan tidak bisa diubah sendiri dari aplikasi.\n\nJika lupa PIN, hubungi admin melalui Chat Internal atau minta admin melakukan Reset PIN di Panel Admin → Kelola Karyawan. Demi keamanan, jangan pernah membagikan PIN kepada siapa pun.`,
+          actions: [{ label: 'Buka Chat Internal', chat: true }],
+        }),
+      },
+      {
+        keywords: ['kamera', 'selfie', 'foto', 'upload', 'unggah', 'kamera tidak'],
+        answer: () => ({
+          text: `Kamera untuk selfie hanya aktif di alamat HTTPS atau localhost. Jika kamera tidak muncul:\n\n1. Pastikan Anda membuka aplikasi lewat HTTPS.\n2. Izinkan akses kamera pada browser.\n3. Tutup aplikasi lain yang sedang memakai kamera.\n4. Jika tetap gagal, gunakan tautan "Unggah foto" di langkah selfie.\n\nFoto dipakai hanya sebagai bukti kehadiran.`,
+          actions: [{ label: 'Buka Absensi', page: 'attendance' }],
+        }),
+      },
+      {
+        keywords: ['gps', 'lokasi', 'radius', 'jarak', 'luar area', 'di luar', 'jangkauan', 'geofence'],
+        answer: () => ({
+          text: `Absensi hanya diterima jika GPS Anda berada dalam radius ${radius} dari ${assistantOfficeName()}.\n\nDi halaman Absensi, kartu "Lokasi kantor" menampilkan jarak Anda ke kantor. Jika masih di luar radius:\n\n- Tekan "Perbarui" untuk mengambil lokasi terbaru.\n- Aktifkan GPS presisi tinggi dan izinkan akses lokasi.\n- Coba di area terbuka agar sinyal lebih akurat.\n\nJam kerja kantor: ${hours} (${tz}).`,
+          actions: [{ label: 'Cek jarak saya', page: 'attendance' }],
+        }),
+      },
+      {
+        keywords: ['jam kerja', 'terlambat', 'telat', 'jam masuk', 'jam pulang', 'shift'],
+        answer: () => ({
+          text: `Jam kerja ${assistantOfficeName()} adalah ${hours} (${tz}).\n\nAbsen masuk setelah jam masuk akan dihitung terlambat. Ringkasan jumlah hari hadir dan keterlambatan bulan ini ada di halaman Absensi.`,
+          actions: [{ label: 'Lihat ringkasan', page: 'attendance' }],
+        }),
+      },
+      {
+        keywords: ['cuti', 'izin', 'sakit', 'libur'],
+        answer: () => ({
+          text: `Cara mengajukan cuti atau izin:\n\n1. Buka menu Cuti.\n2. Pilih jenis: cuti tahunan, sakit, izin, atau lainnya.\n3. Isi tanggal mulai, tanggal selesai, dan alasan.\n4. Tekan "Ajukan cuti".\n\nStatus pengajuan tampil di riwayat: Menunggu → Disetujui atau Ditolak. Pengajuan diproses oleh admin.`,
+          actions: [{ label: 'Buka Cuti', page: 'leave' }],
+        }),
+      },
+      {
+        keywords: ['lembur', 'overtime'],
+        answer: () => ({
+          text: `Cara mengajukan lembur:\n\n1. Buka menu Lembur.\n2. Isi tanggal, jam mulai, jam selesai, dan alasan lembur.\n3. Tekan "Ajukan lembur".\n\nAnda bisa memantau status persetujuan di daftar riwayat lembur.`,
+          actions: [{ label: 'Buka Lembur', page: 'overtime' }],
+        }),
+      },
+      {
+        keywords: ['dinas', 'perjalanan', 'trip', 'luar kota'],
+        answer: () => ({
+          text: `Untuk perjalanan dinas, buka menu Dinas Luar lalu isi tanggal mulai, tanggal selesai, tujuan, dan keperluan. Setelah diajukan, status persetujuan muncul di riwayat.`,
+          actions: [{ label: 'Buka Dinas Luar', page: 'trip' }],
+        }),
+      },
+      {
+        keywords: ['gaji', 'slip', 'upah', 'pendapatan', 'thr'],
+        answer: () => ({
+          text: `Slip gaji yang sudah dipublikasikan admin bisa dilihat di menu Slip Gaji. Di sana tampil periode terbaru, rincian pendapatan, dan potongan.\n\nJika slip untuk periode tertentu belum ada, berarti admin belum menerbitkannya.`,
+          actions: [{ label: 'Buka Slip Gaji', page: 'payslip' }],
+        }),
+      },
+      {
+        keywords: ['berita', 'harga', 'pangan', 'cabai', 'beras', 'bahan pokok', 'inflasi', 'pasar', 'cuaca', 'saham', 'emas'],
+        answer: () => ({
+          text: `Halaman Berita menampilkan:\n\n- Harga bahan pokok: beras, cabai, bawang, telur, daging, minyak goreng, dan gula. Lokasinya otomatis mengikuti GPS kota/kabupaten Anda.\n- Cuaca sekitar kantor.\n- Harga emas dan pasar saham.\n\nJika data kota/kabupaten Anda belum tersedia, aplikasi menampilkan rata-rata provinsi lalu rata-rata nasional. Sumber harganya PIHPS Bank Indonesia.`,
+          actions: [{ label: 'Buka Berita', page: 'news' }],
+        }),
+      },
+      {
+        keywords: ['catatan', 'pengeluaran', 'anggaran', 'belanja', 'keuangan'],
+        answer: () => ({
+          text: `Fitur Catatan membantu Anda mencatat pengeluaran harian. Buka menu Catatan, isi tanggal, kategori, nominal, dan catatan opsional, lalu simpan. Total dan riwayat pengeluaran bisa difilter per bulan.`,
+          actions: [{ label: 'Buka Catatan', page: 'expense' }],
+        }),
+      },
+      {
+        keywords: ['chat', 'admin', 'hubungi', 'kontak', 'telepon', 'video call', 'komunikasi'],
+        answer: () => ({
+          text: `Gunakan tombol chat di kanan bawah untuk menghubungi admin. Dari panel chat Anda juga bisa melakukan panggilan suara atau video. Pesan dan panggilan hanya terhubung dengan admin kantor.`,
+          actions: [{ label: 'Buka Chat Internal', chat: true }],
+        }),
+      },
+      {
+        keywords: ['aman', 'keamanan', 'privasi', 'rahasia', 'data'],
+        answer: () => ({
+          text: `Keamanan akun Anda:\n\n- PIN disimpan dalam bentuk hash, bukan teks biasa.\n- Jangan bagikan NIP dan PIN kepada siapa pun.\n- Foto selfie absensi hanya bisa diakses oleh Anda dan admin kantor.\n- Selalu keluar (logout) jika memakai perangkat bersama.`,
+          actions: [{ label: 'Buka Chat Internal', chat: true }],
+        }),
+      },
+      {
+        keywords: ['absen', 'kehadiran', 'check in', 'checkin', 'check-out', 'masuk', 'keluar', 'hadir'],
+        answer: () => {
+          const today = state.status?.today;
+          const stateLine = today?.complete
+            ? 'Status hari ini: absensi sudah selesai.'
+            : today?.checkIn
+              ? `Status hari ini: sudah absen masuk pukul ${today.checkIn.time}.`
+              : 'Status hari ini: belum absen masuk.';
+          return {
+            text: `Cara absen di AbsenKu:\n\n1. Buka menu Absensi.\n2. Tekan "Absen Masuk" (atau "Absen Keluar" jika sudah masuk).\n3. Ambil selfie, lalu tekan Lanjut.\n4. Pastikan GPS aktif dan Anda berada dalam radius ${radius} dari ${assistantOfficeName()}.\n5. Tekan "Kirim absensi".\n\n${stateLine}`,
+            actions: [{ label: 'Buka Absensi', page: 'attendance' }],
+          };
+        },
+      },
+    ];
+
+    let best = null;
+    let bestScore = 0;
+    for (const intent of intents) {
+      let score = 0;
+      for (const keyword of intent.keywords) if (q.includes(keyword)) score += keyword.includes(' ') ? 2 : 1;
+      if (score > bestScore) { best = intent; bestScore = score; }
+    }
+    if (best) return best.answer();
+
+    return {
+      text: `Maaf, saya belum menemukan jawaban untuk "${raw}".\n\nCoba kata kunci seperti "absen", "cuti", "lembur", "slip gaji", "radius", "kamera", atau "harga bahan pokok". Untuk masalah akun, hubungi admin lewat Chat Internal.`,
+      actions: [{ label: 'Buka Chat Internal', chat: true }],
+    };
+  }
+
+  function renderAssistantMessages() {
+    const wrap = document.getElementById('assistantMessages');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    for (const message of assistantMessages) {
+      const row = el('div', `assistant-msg ${message.role === 'user' ? 'is-user' : 'is-bot'}`);
+      row.append(el('div', 'assistant-bubble', message.text));
+      if (message.actions && message.actions.length) {
+        const actions = el('div', 'assistant-actions');
+        for (const action of message.actions) {
+          const button = el('button', 'btn btn-ghost btn-sm', action.label);
+          button.type = 'button';
+          button.addEventListener('click', () => {
+            if (action.page) { showPage(action.page); return; }
+            if (action.chat) { setChatOpen(true); return; }
+            if (action.input) askAssistant(action.input);
+          });
+          actions.append(button);
+        }
+        row.append(actions);
+      }
+      wrap.append(row);
+    }
+  }
+
+  function scrollAssistantBottom() {
+    const wrap = document.getElementById('assistantMessages');
+    if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function askAssistant(raw) {
+    const question = String(raw || '').trim();
+    if (!question) return;
+    assistantMessages.push({ role: 'user', text: question });
+    const reply = assistantAnswer(question);
+    assistantMessages.push({ role: 'bot', text: reply.text, actions: reply.actions });
+    if (assistantMessages.length > 60) assistantMessages = assistantMessages.slice(-60);
+    renderAssistantMessages();
+    scrollAssistantBottom();
+  }
+
+  function renderAssistantChips() {
+    const wrap = document.getElementById('assistantChips');
+    if (!wrap || wrap.children.length) return;
+    for (const label of ASSISTANT_CHIPS) {
+      const chip = el('button', 'assistant-chip', label);
+      chip.type = 'button';
+      chip.addEventListener('click', () => askAssistant(label));
+      wrap.append(chip);
+    }
+  }
+
+  function renderAssistantFacts() {
+    const wrap = document.getElementById('assistantFacts');
+    if (!wrap) return;
+    wrap.replaceChildren();
+    const office = state.office;
+    const today = state.status?.today;
+    const summary = state.status?.summary;
+    const rows = [];
+    if (state.employee) rows.push(['Karyawan', state.employee.name]);
+    if (office) {
+      rows.push(['Kantor', office.name]);
+      rows.push(['Radius absen', `${office.radius_m} m`]);
+      rows.push(['Jam kerja', `${office.work_start}–${office.work_end} · ${office.timezone}`]);
+    }
+    if (today) {
+      rows.push(['Absen masuk', today.checkIn?.time || 'Belum']);
+      rows.push(['Absen keluar', today.checkOut?.time || 'Belum']);
+      rows.push(['Status hari ini', today.complete ? 'Selesai' : today.checkIn ? 'Sudah masuk' : 'Belum absen']);
+    }
+    if (summary) rows.push(['Bulan ini', `${summary.present} hadir · ${summary.late} terlambat`]);
+    const coords = state.position?.coords;
+    const distance = coords && office ? distanceToOffice(coords.latitude, coords.longitude) : null;
+    if (Number.isFinite(distance)) {
+      const inside = office && distance <= Number(office.radius_m);
+      rows.push(['Jarak ke kantor', `${formatDistance(distance)} · ${inside ? 'dalam radius' : 'di luar radius'}`]);
+    }
+    if (!rows.length) {
+      wrap.append(el('p', 'empty-state', 'Data belum tersedia. Buka halaman Absensi lalu coba lagi.'));
+      return;
+    }
+    for (const [label, value] of rows) {
+      const row = el('div', 'assistant-fact');
+      row.append(el('span', 'assistant-fact-label', label));
+      row.append(el('strong', 'assistant-fact-value', value));
+      wrap.append(row);
+    }
+  }
+
+  function renderAssistantLinks() {
+    const wrap = document.getElementById('assistantLinks');
+    if (!wrap || wrap.children.length) return;
+    for (const [label, page] of ASSISTANT_LINKS) {
+      const button = el('button', 'assistant-link', label);
+      button.type = 'button';
+      button.addEventListener('click', () => showPage(page));
+      wrap.append(button);
+    }
+  }
+
+  function openAssistant() {
+    if (!assistantGreeted) {
+      assistantGreeted = true;
+      assistantMessages.push({ role: 'bot', text: assistantGreeting() });
+    }
+    renderAssistantChips();
+    renderAssistantMessages();
+    renderAssistantFacts();
+    renderAssistantLinks();
+    scrollAssistantBottom();
+  }
+
+  function bindAssistantForm() {
+    const form = document.getElementById('assistantForm');
+    if (!form) return;
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const input = document.getElementById('assistantInput');
+      const value = input?.value || '';
+      if (input) input.value = '';
+      askAssistant(value);
+    });
+  }
+
+  bindAssistantForm();
 
   bindExpenseForm();
   const newsRefresh = document.getElementById('newsRefresh');
-  if (newsRefresh) newsRefresh.addEventListener('click', () => loadNews());
+  if (newsRefresh) newsRefresh.addEventListener('click', () => loadNews(true));
+  if (els.helpBtn) els.helpBtn.addEventListener('click', () => showPage('assistant'));
 
   /* ------------------------------ Init -------------------------------- */
 
