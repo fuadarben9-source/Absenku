@@ -32,6 +32,7 @@ import {
   setSetting,
   ensureReady,
 } from './db.js';
+import { getFoodPrices } from './food-prices.js';
 
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 10 * 60 * 1000;
@@ -1038,6 +1039,30 @@ app.get('/api/news', requireEmployee, async (c) => {
     commodities,
     analysis,
   });
+});
+
+app.get('/api/news/food-prices', requireEmployee, async (c) => {
+  const office = await getOffice(c.env);
+  const rawLat = c.req.query('lat');
+  const rawLng = c.req.query('lng');
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  const hasGps =
+    rawLat !== undefined &&
+    rawLng !== undefined &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 &&
+    Math.abs(lng) <= 180;
+
+  let coords = null;
+  if (hasGps) {
+    coords = { lat, lng, source: 'gps' };
+  } else if (office && Number.isFinite(Number(office.lat)) && Number.isFinite(Number(office.lng))) {
+    coords = { lat: Number(office.lat), lng: Number(office.lng), source: 'office' };
+  }
+
+  return c.json(await getFoodPrices(coords));
 });
 
 

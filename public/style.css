@@ -2561,6 +2561,15 @@ select:focus {
 .signal-pill.up { background:#ecfdf5; color:#047857; }
 .signal-pill.down { background:#fff1f2; color:#be123c; }
 .signal-pill.neutral { background:#f1f5f9; color:#475569; }
+.news-food-card { margin-bottom:16px; }
+.food-price-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap:10px; }
+.food-price-item { display:flex; flex-direction:column; gap:4px; padding:10px 12px; border:1px solid #eef2f7; border-radius:12px; background:#f8fafc; min-width:0; }
+.food-price-name { font-size:12px; font-weight:600; color:#475569; }
+.food-price-value { font-size:16px; font-weight:800; color:#0f172a; }
+.food-price-change { font-size:11px; font-weight:700; }
+.food-price-change.up { color:#059669; }
+.food-price-change.down { color:#e11d48; }
+.food-price-change.neutral { color:#64748b; }
 .news-analysis { display:flex; flex-direction:column; gap:14px; }
 .analysis-summary { margin:0; color:#334155; line-height:1.7; font-size:14px; }
 .analysis-cols { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:14px; }
@@ -2690,8 +2699,3 @@ select:focus {
   .dracin-feed { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .dracin-ep-grid { grid-template-columns: repeat(5, minmax(0,1fr)); }
 }
-
-/* Komik reader */
-.komik-reader-wrap { min-height: 62vh; }
-.komik-reader-wrap .dracin-player { min-height: 62vh; height: 62vh; }
-@media (max-width: 700px){ .komik-reader-wrap, .komik-reader-wrap .dracin-player { min-height: 55vh; height: 55vh; } }

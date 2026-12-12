@@ -23,6 +23,7 @@ const {
   removeUpload,
   escapeCsv,
 } = require('./src/util');
+const { getFoodPrices } = require('./src/food-prices');
 
 const PORT = Number(process.env.PORT) || 3000;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -958,6 +959,34 @@ app.get('/api/news', requireEmployee, async (req, res, next) => {
       commodities,
       analysis,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get('/api/news/food-prices', requireEmployee, async (req, res, next) => {
+  try {
+    const office = getOffice();
+    const rawLat = req.query.lat;
+    const rawLng = req.query.lng;
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    const hasGps =
+      rawLat !== undefined &&
+      rawLng !== undefined &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      Math.abs(lat) <= 90 &&
+      Math.abs(lng) <= 180;
+
+    let coords = null;
+    if (hasGps) {
+      coords = { lat, lng, source: 'gps' };
+    } else if (office && Number.isFinite(Number(office.lat)) && Number.isFinite(Number(office.lng))) {
+      coords = { lat: Number(office.lat), lng: Number(office.lng), source: 'office' };
+    }
+
+    res.json(await getFoodPrices(coords));
   } catch (err) {
     next(err);
   }

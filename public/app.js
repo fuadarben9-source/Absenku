@@ -1683,7 +1683,109 @@
     if (updated) updated.textContent = data.generatedAt ? `Diperbarui: ${formatClock(new Date(data.generatedAt))}` : '';
   }
 
+  let newsCoordsCache = null;
+  let newsLocationAsked = false;
+
+  function getNewsCoords() {
+    return new Promise((resolve) => {
+      if (
+        state.position?.coords &&
+        Date.now() - Number(state.position.timestamp || 0) < 5 * 60 * 1000
+      ) {
+        resolve({ lat: state.position.coords.latitude, lng: state.position.coords.longitude });
+        return;
+      }
+      if (!navigator.geolocation) { resolve(null); return; }
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        () => resolve(null),
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 5 * 60 * 1000 }
+      );
+    });
+  }
+
+  function foodChangeText(item) {
+    if (!Number.isFinite(Number(item.change)) || !Number.isFinite(Number(item.changePercent))) return 'Belum ada pembanding';
+    const absolute = `Rp ${fmtNum(Math.abs(Number(item.change)), 0)}`;
+    const pct = `${fmtNum(Math.abs(Number(item.changePercent)), 2)}%`;
+    if (Number(item.change) > 0) return `Naik ${absolute} (${pct})`;
+    if (Number(item.change) < 0) return `Turun ${absolute} (${pct})`;
+    return 'Harga tetap';
+  }
+
+  function renderFoodPrices(food) {
+    const wrap = document.getElementById('newsFoodPrices');
+    const loc = document.getElementById('newsFoodLoc');
+    const badge = document.getElementById('newsFoodBadge');
+    const meta = document.getElementById('newsFoodMeta');
+    if (!wrap) return;
+    wrap.replaceChildren();
+
+    if (!food || !food.ok) {
+      if (loc) loc.textContent = food?.location?.label || 'Lokasi tidak tersedia';
+      if (badge) { badge.textContent = 'Tidak tersedia'; badge.className = 'badge badge-warn'; }
+      wrap.replaceChildren(el('p', 'empty-state', food?.error || 'Harga bahan pokok tidak dapat dimuat.'));
+      if (meta) meta.textContent = '';
+      return;
+    }
+
+    const items = food.items || [];
+    if (!items.length) {
+      if (loc) loc.textContent = food.location?.label || 'Lokasi Anda';
+      if (badge) { badge.textContent = 'Kosong'; badge.className = 'badge badge-warn'; }
+      wrap.replaceChildren(el('p', 'empty-state', 'Belum ada data harga untuk wilayah ini.'));
+      if (meta) meta.textContent = '';
+      return;
+    }
+
+    const source = food.location?.source;
+    const sourceLabel = source === 'gps' ? 'GPS Anda' : source === 'office' ? 'Lokasi kantor' : 'Rata-rata nasional';
+    if (loc) loc.textContent = `${food.location?.label || 'Wilayah Anda'} · ${sourceLabel}`;
+    if (badge) {
+      badge.textContent = food.location?.badge || 'Harga bahan pokok';
+      badge.className = 'badge badge-ok';
+    }
+
+    for (const item of items) {
+      const card = el('div', 'food-price-item');
+      card.append(el('span', 'food-price-name', item.label || '-'));
+      const unit = item.unit ? `/${item.unit}` : '/kg';
+      card.append(el('strong', 'food-price-value', `Rp ${fmtNum(item.price, 0)}${unit}`));
+      const change = el('span', `food-price-change ${changeTone(item.changePercent)}`, foodChangeText(item));
+      card.append(change);
+      wrap.append(card);
+    }
+
+    const dateLabel = food.dateLabel ? `Data ${food.dateLabel}` : '';
+    const note = food.location?.note ? ` ${food.location.note}` : '';
+    if (meta) meta.textContent = [dateLabel, `Sumber: ${food.source || 'PIHPS Bank Indonesia'}`, note.trim()].filter(Boolean).join(' · ');
+  }
+
+  async function loadFoodPrices() {
+    const wrap = document.getElementById('newsFoodPrices');
+    const loc = document.getElementById('newsFoodLoc');
+    const badge = document.getElementById('newsFoodBadge');
+    if (loc) loc.textContent = 'Menyesuaikan lokasi GPS Anda...';
+    if (badge) { badge.textContent = 'Memuat'; badge.className = 'badge badge-neutral'; }
+    if (wrap) wrap.replaceChildren(el('p', 'empty-state', 'Memuat harga bahan pokok...'));
+
+    if (!newsCoordsCache && !newsLocationAsked) {
+      newsLocationAsked = true;
+      newsCoordsCache = await getNewsCoords();
+    }
+    const coords = newsCoordsCache;
+    const qs = coords ? `?lat=${encodeURIComponent(coords.lat)}&lng=${encodeURIComponent(coords.lng)}` : '';
+    try {
+      const food = await api('/api/news/food-prices' + qs);
+      renderFoodPrices(food);
+    } catch (error) {
+      if (error.status === 401) { showLogin(); return; }
+      renderFoodPrices({ ok: false, error: error.message });
+    }
+  }
+
   async function loadNews() {
+    loadFoodPrices();
     const weatherEl = document.getElementById('newsWeather');
     if (weatherEl) weatherEl.replaceChildren(el('p', 'empty-state', 'Memuat cuaca...'));
     ['newsCommodities','newsIndo','newsUS'].forEach((id) => {
@@ -1812,310 +1914,6 @@
     if (monthInput) monthInput.addEventListener('change', () => loadExpenses());
   }
 
-  /* ------------------------------ Komik (baca komik) ----------------------------- */
-
-  // Katalog komik (sumber resmi/legal). "readUrl" = halaman baca, "source" = nama platform.
-  const KOMIK_CATALOG = [
-    { id: 'one-piece', title: 'One Piece', genre: 'Aksi / Petualangan', tag: 'action', chapters: '1100+', rating: '9.2', hot: true, desc: 'Petualangan Luffy dan kru Topi Jerami mencari harta karun legendaris One Piece.', poster: 'https://images.unsplash.com/photo-1612036782180-6f0b6cd846fe?w=400&h=600&fit=crop', readUrl: 'https://mangaplus.shueisha.co.jp/titles/100020', source: 'MANGA Plus', q: 'One Piece bahasa indonesia' },
-    { id: 'boruto', title: 'Boruto: Two Blue Vortex', genre: 'Aksi / Ninja', tag: 'action', chapters: '20+', rating: '8.5', hot: true, desc: 'Kelanjutan kisah Boruto setelah time skip yang penuh aksi.', poster: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=400&h=600&fit=crop', readUrl: 'https://mangaplus.shueisha.co.jp/titles/100269', source: 'MANGA Plus', q: 'Boruto Two Blue Vortex bahasa indonesia' },
-    { id: 'naruto', title: 'Naruto', genre: 'Aksi / Ninja', tag: 'action', chapters: '700', rating: '8.8', hot: true, desc: 'Perjalanan Naruto Uzumaki menjadi Hokage.', poster: 'https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400&h=600&fit=crop', readUrl: 'https://mangaplus.shueisha.co.jp/titles/100001', source: 'MANGA Plus', q: 'Naruto komik bahasa indonesia' },
-    { id: 'solo-leveling', title: 'Solo Leveling', genre: 'Fantasi / Aksi', tag: 'fantasy', chapters: '200', rating: '8.9', hot: true, desc: 'Hunter terlemah bangkit menjadi yang terkuat.', poster: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=400&h=600&fit=crop', readUrl: 'https://kiryuu01.com/manga/solo-leveling/', source: 'Kiryuu', q: 'Solo Leveling komik indonesia' },
-    { id: 'tower-of-god', title: 'Tower of God', genre: 'Fantasi / Petualangan', tag: 'fantasy', chapters: '600+', rating: '8.6', hot: false, desc: 'Bam memasuki menara misterius demi mengejar temannya.', poster: 'https://images.unsplash.com/photo-1528164344705-47542687000d?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/fantasy/tower-of-god/list?title_no=843', source: 'Webtoon', q: 'Tower of God webtoon indonesia' },
-    { id: 'lookism', title: 'Lookism', genre: 'Drama / Aksi', tag: 'action', chapters: '500+', rating: '8.4', hot: false, desc: 'Siswa yang bisa berganti dua tubuh berbeda.', poster: 'https://images.unsplash.com/photo-1534447677768-be436bb09401?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/drama/lookism/list?title_no=532', source: 'Webtoon', q: 'Lookism webtoon indonesia' },
-    { id: 'true-beauty', title: 'True Beauty', genre: 'Romantis / Drama', tag: 'romance', chapters: '250+', rating: '8.3', hot: false, desc: 'Rahasia makeup dan kisah cinta remaja.', poster: 'https://images.unsplash.com/photo-1516589178581-6cd7833ae3b2?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/romance/goddess/list?title_no=1392', source: 'Webtoon', q: 'True Beauty webtoon indonesia' },
-    { id: 'eleceed', title: 'Eleceed', genre: 'Aksi / Komedi', tag: 'action', chapters: '300+', rating: '8.8', hot: false, desc: 'Anak baik hati dengan kekuatan kilat dan kucing misterius.', poster: 'https://images.unsplash.com/photo-1478720568477-152d9b164e26?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/action/eleceed/list?title_no=2034', source: 'Webtoon', q: 'Eleceed webtoon indonesia' },
-    { id: 'si-juki', title: 'Si Juki', genre: 'Komedi', tag: 'comedy', chapters: '100+', rating: '8.0', hot: false, desc: 'Komik komedi khas Indonesia yang kocak.', poster: 'https://images.unsplash.com/photo-1531259683007-016a7b628fc3?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/comedy/si-juki/list?title_no=447', source: 'Webtoon', q: 'Si Juki komik' },
-    { id: 'romance-101', title: 'Romance 101', genre: 'Romantis', tag: 'romance', chapters: '150+', rating: '8.5', hot: false, desc: 'Kisah cinta manis dan realistis di kampus.', poster: 'https://images.unsplash.com/photo-1474552226712-ac0f0961a954?w=400&h=600&fit=crop', readUrl: 'https://www.webtoons.com/id/romance/romance-101/list?title_no=2406', source: 'Webtoon', q: 'Romance 101 webtoon indonesia' },
-  ];
-
-  let komikState = { cat: 'all', selected: null, query: '' };
-
-  function komikFiltered() {
-    const q = komikState.query.trim().toLowerCase();
-    return KOMIK_CATALOG.filter((d) => {
-      const matchCat = komikState.cat === 'all' ? true
-        : komikState.cat === 'trending' ? d.hot
-        : d.tag === komikState.cat;
-      const matchQ = !q || d.title.toLowerCase().includes(q) || d.genre.toLowerCase().includes(q);
-      return matchCat && matchQ;
-    });
-  }
-
-  function renderKomikFeed() {
-    const wrap = document.getElementById('komikFeed');
-    if (!wrap) return;
-    const items = komikFiltered();
-    wrap.replaceChildren();
-    if (!items.length) {
-      wrap.replaceChildren(el('p', 'empty-state', 'Komik tidak ditemukan. Coba kata kunci lain.'));
-      return;
-    }
-    for (const d of items) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'dracin-card' + (komikState.selected === d.id ? ' is-active' : '');
-      card.dataset.id = d.id;
-
-      const poster = el('div', 'dracin-poster');
-      const img = document.createElement('img');
-      img.src = d.poster;
-      img.alt = d.title;
-      img.loading = 'lazy';
-      img.onerror = () => { img.style.display = 'none'; poster.classList.add('no-img'); };
-      poster.append(img);
-      const badge = el('span', 'dracin-badge', d.hot ? 'HOT' : d.rating + '?');
-      poster.append(badge);
-      const play = el('div', 'dracin-play-overlay');
-      play.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
-      poster.append(play);
-      poster.append(el('span', 'dracin-ep', d.chapters + ' CH'));
-
-      const info = el('div', 'dracin-info');
-      info.append(el('strong', 'dracin-title', d.title));
-      info.append(el('span', 'dracin-meta', d.genre));
-
-      card.append(poster, info);
-      card.addEventListener('click', () => selectKomik(d.id));
-      wrap.append(card);
-    }
-  }
-
-  function setKomikNow(title, sub) {
-    const t = document.getElementById('komikNowTitle');
-    const m = document.getElementById('komikNowMeta');
-    if (t && title) t.textContent = title;
-    if (m && sub) m.textContent = sub;
-  }
-
-  function setKomikOpenButton(url, label) {
-    const openBtn = document.getElementById('komikOpenExternal');
-    if (!openBtn) return;
-    if (url) {
-      openBtn.disabled = false;
-      openBtn.textContent = label || 'Buka Sumber';
-      openBtn.onclick = () => window.open(url, '_blank', 'noopener');
-    } else {
-      openBtn.disabled = true;
-      openBtn.textContent = label || 'Buka Sumber';
-      openBtn.onclick = null;
-    }
-  }
-
-  function normalizeKomikUrl(input) {
-    const raw = String(input || '').trim();
-    if (!raw) return null;
-    if (/^https?:\/\//i.test(raw)) return raw;
-    if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(raw)) return 'https://' + raw;
-    return null;
-  }
-
-  function showKomikReader(url, meta) {
-    const reader = document.getElementById('komikReader');
-    const empty = document.getElementById('komikReaderEmpty');
-    const safeUrl = normalizeKomikUrl(url);
-    if (reader) { reader.removeAttribute('src'); reader.classList.add('hidden'); }
-    if (empty) {
-      empty.classList.remove('hidden');
-      empty.replaceChildren();
-      const icon = document.createElement('div');
-      icon.className = 'dracin-empty-icon';
-      icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
-      const msg = el('span', null, (meta && meta.msg) || 'Klik tombol di bawah untuk membaca komik di sumber aslinya (buka normal di web).');
-      empty.append(icon, msg);
-      if (safeUrl) {
-        const btn = document.createElement('a');
-        btn.className = 'btn btn-primary';
-        btn.href = safeUrl;
-        btn.target = '_blank';
-        btn.rel = 'noopener noreferrer';
-        btn.textContent = (meta && meta.btnText) || 'Baca Sekarang';
-        btn.style.marginTop = '4px';
-        empty.append(btn);
-        const hint = el('span', 'muted small', 'Komik akan dibuka di tab baru agar tampil normal.');
-        hint.style.marginTop = '4px';
-        empty.append(hint);
-      }
-    }
-    setKomikOpenButton(safeUrl, (meta && meta.openLabel) || 'Buka Sumber');
-    if (meta && meta.title) setKomikNow(meta.title, meta.sub || 'Siap dibaca');
-  }
-
-  function openKomikTab(url, meta) {
-    const safeUrl = normalizeKomikUrl(url);
-    if (!safeUrl) { toast('Link komik tidak valid.', 'error'); return false; }
-    showKomikReader(safeUrl, meta);
-    const win = window.open(safeUrl, '_blank', 'noopener');
-    if (!win) {
-      toast('Popup diblokir browser. Klik tombol "Buka Sumber" untuk membuka komik.', 'info');
-    }
-    return true;
-  }
-
-  function openKomikUrl(input, meta, opts) {
-    const url = normalizeKomikUrl(input);
-    if (!url) { toast('Link komik tidak valid. Tempel link yang benar (https://...).', 'error'); return false; }
-    const openNewTab = !opts || opts.openNewTab !== false;
-    if (openNewTab) return openKomikTab(url, meta);
-    showKomikReader(url, meta);
-    return true;
-  }
-
-  function selectKomik(id) {
-    const d = KOMIK_CATALOG.find((x) => x.id === id);
-    if (!d) return;
-    komikState.selected = id;
-    renderKomikFeed();
-    renderKomikChapters(d);
-    setKomikNow(d.title, d.genre + ' ? ' + d.chapters + ' chapter ? ' + d.source);
-    const searchLink = document.getElementById('komikKomikuSearchLink');
-    if (searchLink) searchLink.href = 'https://komiku.id/?s=' + encodeURIComponent(d.title) + '&post_type=manga';
-    // Buka normal via tab baru / tombol (iframe sering diblokir oleh situs komik).
-    showKomikReader(d.readUrl, {
-      title: d.title,
-      sub: d.genre + ' ? Sumber: ' + d.source,
-      msg: 'Siap baca "' + d.title + '". Klik tombol di bawah untuk membuka komik secara normal.',
-      btnText: 'Baca di ' + (d.source || 'Sumber'),
-      openLabel: 'Buka di ' + (d.source || 'Sumber')
-    });
-  }
-
-  function renderKomikChapters(d) {
-    const wrap = document.getElementById('komikChapters');
-    const title = document.getElementById('komikChapterTitle');
-    if (title) title.textContent = d.title;
-    if (!wrap) return;
-    wrap.replaceChildren();
-
-    const info = el('div', 'dracin-ep-info');
-    info.append(el('p', 'dracin-ep-desc', d.desc));
-    info.append(el('p', 'muted small', d.genre + ' ? ' + d.chapters + ' chapter ? Rating ' + d.rating));
-    wrap.append(info);
-
-    const readNow = document.createElement('a');
-    readNow.className = 'btn btn-primary';
-    readNow.href = d.readUrl;
-    readNow.target = '_blank';
-    readNow.rel = 'noopener noreferrer';
-    readNow.textContent = 'Baca Sekarang di ' + (d.source || 'Sumber');
-    readNow.style.margin = '10px 0';
-    readNow.style.display = 'inline-flex';
-    readNow.addEventListener('click', () => {
-      setKomikNow(d.title, 'Dibuka di ' + (d.source || 'sumber'));
-      setKomikOpenButton(d.readUrl, 'Buka di ' + (d.source || 'Sumber'));
-    });
-    wrap.append(readNow);
-
-    const epLabel = el('p', 'dracin-ep-label', 'Buka chapter:');
-    wrap.append(epLabel);
-
-    const grid = el('div', 'dracin-ep-grid');
-    const max = 12;
-    for (let i = 1; i <= max; i++) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'dracin-ep-btn';
-      btn.textContent = String(i);
-      btn.title = 'Chapter ' + i;
-      btn.addEventListener('click', () => {
-        // Buka halaman chapter di tab baru agar tampil normal.
-        const chapterUrl = chapterUrlForKomik(d, i);
-        openKomikTab(chapterUrl, {
-          title: d.title + ' - Chapter ' + i,
-          sub: 'Dibuka di tab baru (' + (d.source || 'sumber') + ')',
-          msg: 'Membuka ' + d.title + ' Chapter ' + i + '. Jika tab baru tidak muncul, klik tombol di bawah.',
-          btnText: 'Buka Chapter ' + i,
-          openLabel: 'Buka Chapter ' + i
-        });
-      });
-      grid.append(btn);
-    }
-    wrap.append(grid);
-
-    const more = el('p', 'muted small', 'Chapter dibuka di tab baru supaya komik tampil normal di web.');
-    more.style.marginTop = '10px';
-    wrap.append(more);
-
-    const platforms = el('div', 'dracin-ep-platforms');
-    platforms.append(el('p', 'dracin-ep-label', 'Sumber baca:'));
-    const row = el('div', 'dracin-platform-link-row');
-    const links = [
-      { name: d.source || 'Sumber', url: d.readUrl },
-      { name: 'Komiku', url: 'https://komiku.id/?s=' + encodeURIComponent(d.title) + '&post_type=manga' },
-      { name: 'MANGA Plus', url: 'https://mangaplus.shueisha.co.jp/search_result?keyword=' + encodeURIComponent(d.title) },
-      { name: 'Webtoon', url: 'https://www.webtoons.com/id/search?keyword=' + encodeURIComponent(d.title) },
-    ];
-    const seen = new Set();
-    for (const p of links) {
-      if (!p.url || seen.has(p.name)) continue;
-      seen.add(p.name);
-      const a = document.createElement('a');
-      a.className = 'dracin-platform-link';
-      a.href = p.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = p.name;
-      row.append(a);
-    }
-    platforms.append(row);
-    wrap.append(platforms);
-  }
-
-  function chapterUrlForKomik(d, chapter) {
-    // MANGA Plus / Webtoon tidak punya pola URL chapter publik yang stabil -> buka halaman judul.
-    if (!d || !d.readUrl) return 'https://komiku.id/?s=' + encodeURIComponent((d && d.title) || '') + '&post_type=manga';
-    const src = String(d.source || '').toLowerCase();
-    if (src.includes('webtoon') || src.includes('manga plus') || src.includes('mangaplus')) {
-      return d.readUrl;
-    }
-    // Kiryuu / Komiku: coba pola chapter umum, tetap aman jika user dialihkan.
-    try {
-      const u = new URL(d.readUrl);
-      const base = u.origin + u.pathname.replace(/\/$/, '');
-      if (u.hostname.includes('kiryuu')) return base + '/chapter-' + chapter + '/';
-      if (u.hostname.includes('komiku')) return base + '/chapter-' + chapter + '/';
-      return d.readUrl;
-    } catch {
-      return d.readUrl;
-    }
-  }
-
-  let komikBound = false;
-  function bindKomik() {
-    if (komikBound) return;
-    komikBound = true;
-    const queryInput = document.getElementById('komikQuery');
-    const readBtn = document.getElementById('komikReadBtn');
-    const urlInput = document.getElementById('komikUrl');
-
-    $$('.dracin-tab[data-cat]', document.getElementById('komikTabs') ? document.getElementById('komikTabs').parentElement : document).forEach((tab) => {
-      if (!tab.closest('#komikTabs') && tab.closest('#dracinTabs')) return;
-    });
-    document.querySelectorAll('#komikTabs .dracin-tab[data-cat]').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        document.querySelectorAll('#komikTabs .dracin-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
-        komikState.cat = tab.getAttribute('data-cat') || 'all';
-        renderKomikFeed();
-      });
-    });
-
-    if (queryInput) {
-      queryInput.addEventListener('input', () => {
-        komikState.query = queryInput.value;
-        renderKomikFeed();
-      });
-    }
-
-    if (readBtn) readBtn.addEventListener('click', () => openKomikUrl(urlInput?.value || '', { title: 'Komik', sub: 'Dibuka dari link manual' }));
-    if (urlInput) urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openKomikUrl(urlInput.value, { title: 'Komik', sub: 'Dibuka dari link manual' }); } });
-
-    renderKomikFeed();
-  }
-
-  function ensureKomikReady() {
-    bindKomik();
-    if (!komikState.selected) {
-      const first = KOMIK_CATALOG[0];
-      if (first) selectKomik(first.id);
-    }
-  }
-
   /* ------------------------------ Pages / Navigation ----------------------------- */
   const menuButtons = $$('.app-menu-item[data-menu]');
   const appPages = $$('.app-page[data-page]');
@@ -2130,7 +1928,6 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (name === 'news') loadNews();
     else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
-    else if (name === 'komik') ensureKomikReady();
     else if (name !== 'attendance') loadServicePage(name);
   }
 
