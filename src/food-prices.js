@@ -393,26 +393,60 @@ function parsePrice(value) {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
+function collectPoints(row) {
+  const points = [];
+  for (const [k, v] of Object.entries(row)) {
+    const m = PRICE_DATE_RE.exec(k);
+    if (!m) continue;
+    const price = parsePrice(v);
+    if (price === null) continue;
+    const day = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+    points.push({ day, price });
+  }
+  if (!points.length) return points;
+  points.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+  return points;
+}
+
+function summarizePoints(points, label, unit) {
+  const last = points[points.length - 1];
+  const prev = points.length > 1 ? points[points.length - 2] : null;
+  const change = prev ? last.price - prev.price : null;
+  const changePercent = prev && prev.price ? (change / prev.price) * 100 : null;
+  return {
+    label,
+    unit: unit || 'kg',
+    price: last.price,
+    change,
+    changePercent,
+    date: last.day,
+  };
+}
+
 function parsePriceRows(rows) {
   const byCategory = new Map();
+  const details = [];
+  let currentGroup = '';
   let latestDay = null;
 
   for (const row of rows) {
-    if (Number(row?.level) !== 1) continue;
+    const level = Number(row?.level);
     const name = String(row?.name || '').trim();
     if (!name) continue;
-    const points = [];
-    for (const [k, v] of Object.entries(row)) {
-      const m = PRICE_DATE_RE.exec(k);
-      if (!m) continue;
-      const price = parsePrice(v);
-      if (price === null) continue;
-      const day = `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
-      points.push({ day, price });
-    }
+    const points = collectPoints(row);
     if (!points.length) continue;
-    points.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-    byCategory.set(name, points);
+
+    if (level === 1) {
+      currentGroup = name;
+      byCategory.set(name, points);
+    } else if (level === 2) {
+      details.push({
+        group: currentGroup || name,
+        label: name,
+        points,
+      });
+    }
+
     const last = points[points.length - 1].day;
     if (!latestDay || last > latestDay) latestDay = last;
   }
@@ -421,21 +455,14 @@ function parsePriceRows(rows) {
   for (const item of FOOD_ITEMS) {
     const points = byCategory.get(CATEGORY_LABEL[item.cat]);
     if (!points || !points.length) continue;
-    const last = points[points.length - 1];
-    const prev = points.length > 1 ? points[points.length - 2] : null;
-    const change = prev ? last.price - prev.price : null;
-    const changePercent = prev && prev.price ? (change / prev.price) * 100 : null;
-    items.push({
-      label: item.label,
-      unit: item.unit,
-      price: last.price,
-      change,
-      changePercent,
-      date: last.day,
-    });
+    items.push(summarizePoints(points, item.label, item.unit));
   }
 
-  return { items, latestDay };
+  const detailItems = details
+    .map((d) => ({ group: d.group, ...summarizePoints(d.points, d.label, 'kg') }))
+    .filter((d) => items.some((i) => i.label === d.group));
+
+  return { items, details: detailItems, latestDay };
 }
 
 async function fetchPriceSet(provinceId, regencyId) {
@@ -553,6 +580,7 @@ async function getFoodPrices(coords = null) {
       dateLabel: formatDayId(set.latestDay),
       location: region,
       items: set.items,
+      details: set.details || [],
     };
   } catch (error) {
     return {

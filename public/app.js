@@ -1715,11 +1715,18 @@
 
   function renderFoodPrices(food) {
     const wrap = document.getElementById('newsFoodPrices');
+    const detailsWrap = document.getElementById('newsFoodDetails');
     const loc = document.getElementById('newsFoodLoc');
     const badge = document.getElementById('newsFoodBadge');
     const meta = document.getElementById('newsFoodMeta');
     if (!wrap) return;
     wrap.replaceChildren();
+    const clearDetails = () => {
+      if (!detailsWrap) return;
+      detailsWrap.replaceChildren();
+      detailsWrap.classList.add('hidden');
+    };
+    clearDetails();
 
     if (!food || !food.ok) {
       if (loc) loc.textContent = food?.location?.label || 'Lokasi tidak tersedia';
@@ -1756,18 +1763,57 @@
       wrap.append(card);
     }
 
+    const details = Array.isArray(food.details) ? food.details : [];
+    if (detailsWrap && details.length) {
+      detailsWrap.classList.remove('hidden');
+      const head = el('div', 'food-detail-head');
+      head.append(el('span', 'food-detail-title', 'Rincian per jenis'));
+      head.append(el('span', 'food-detail-count', `${details.length} jenis`));
+      detailsWrap.append(head);
+
+      const scroll = el('div', 'food-detail-scroll');
+      let groupName = null;
+      let groupRows = null;
+      for (const detail of details) {
+        if (detail.group !== groupName) {
+          groupName = detail.group;
+          const group = el('div', 'food-detail-group');
+          group.append(el('div', 'food-detail-group-head', groupName || 'Lainnya'));
+          groupRows = el('div', 'food-detail-rows');
+          group.append(groupRows);
+          scroll.append(group);
+        }
+        const row = el('div', 'food-detail-row');
+        row.append(el('span', 'food-detail-name', detail.label || '-'));
+        const right = el('span', 'food-detail-right');
+        const unit = detail.unit ? `/${detail.unit}` : '';
+        right.append(el('strong', 'food-detail-price', `Rp ${fmtNum(detail.price, 0)}${unit}`));
+        right.append(el('span', `food-detail-change ${changeTone(detail.changePercent)}`, foodChangeText(detail)));
+        row.append(right);
+        groupRows.append(row);
+      }
+      detailsWrap.append(scroll);
+      detailsWrap.append(el('p', 'food-detail-hint', 'Geser daftar untuk melihat semua jenis komoditas.'));
+    }
+
     const dateLabel = food.dateLabel ? `Data ${food.dateLabel}` : '';
+    const countLabel = details.length ? `${details.length} jenis komoditas` : '';
     const note = food.location?.note ? ` ${food.location.note}` : '';
-    if (meta) meta.textContent = [dateLabel, `Sumber: ${food.source || 'PIHPS Bank Indonesia'}`, note.trim()].filter(Boolean).join(' · ');
+    if (meta) meta.textContent = [dateLabel, countLabel, `Sumber: ${food.source || 'PIHPS Bank Indonesia'}`, note.trim()].filter(Boolean).join(' · ');
   }
 
   async function loadFoodPrices() {
     const wrap = document.getElementById('newsFoodPrices');
+    const detailsWrap = document.getElementById('newsFoodDetails');
     const loc = document.getElementById('newsFoodLoc');
     const badge = document.getElementById('newsFoodBadge');
     if (loc) loc.textContent = 'Menyesuaikan lokasi GPS Anda...';
     if (badge) { badge.textContent = 'Memuat'; badge.className = 'badge badge-neutral'; }
     if (wrap) wrap.replaceChildren(el('p', 'empty-state', 'Memuat harga bahan pokok...'));
+    if (detailsWrap) {
+      detailsWrap.replaceChildren();
+      detailsWrap.classList.add('hidden');
+    }
 
     if (!newsCoordsCache && !newsLocationAsked) {
       newsLocationAsked = true;
