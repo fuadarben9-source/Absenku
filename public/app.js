@@ -255,6 +255,8 @@
     newsCache = null;
     foodCache = null;
     serviceCache.clear();
+    socialCache.at = 0;
+    socialCache.items = [];
     assistantMessages = [];
     assistantGreeted = false;
   }
@@ -941,12 +943,6 @@
       endpoint: '/api/overtime',
       empty: 'Belum ada pengajuan lembur.',
     },
-    trip: {
-      eyebrow: 'Dinas luar',
-      title: 'Dinas Luar',
-      endpoint: '/api/trips',
-      empty: 'Belum ada pengajuan dinas luar.',
-    },
     payslip: {
       eyebrow: 'Penggajian',
       title: 'Slip Gaji',
@@ -1007,15 +1003,6 @@
         { name: 'start_time', label: 'Jam mulai', type: 'time', required: true, value: '17:00' },
         { name: 'end_time', label: 'Jam selesai', type: 'time', required: true, value: '19:00' },
         { name: 'reason', label: 'Alasan', type: 'textarea', required: true, rows: 3 },
-      ],
-    },
-    trip: {
-      submit: 'Ajukan dinas luar',
-      fields: [
-        { name: 'start_day', label: 'Tanggal mulai', type: 'date', required: true },
-        { name: 'end_day', label: 'Tanggal selesai', type: 'date', required: true },
-        { name: 'destination', label: 'Tujuan', type: 'text', required: true },
-        { name: 'purpose', label: 'Keperluan', type: 'textarea', required: true, rows: 3 },
       ],
     },
   };
@@ -1102,9 +1089,6 @@
       } else if (kind === 'overtime') {
         title = `Lembur · ${formatDayLong(item.day)}`;
         subtitle = `${item.start_time} – ${item.end_time}`;
-      } else if (kind === 'trip') {
-        title = `Dinas luar · ${item.destination}`;
-        subtitle = dayRange(item.start_day, item.end_day);
       }
 
       head.append(el('strong', null, title));
@@ -1112,12 +1096,7 @@
       card.append(head);
       if (subtitle) card.append(el('p', 'request-meta', subtitle));
 
-      const detail =
-        kind === 'leave'
-          ? item.reason
-          : kind === 'overtime'
-            ? item.reason
-            : item.purpose;
+      const detail = item.reason;
       if (detail) card.append(el('p', 'request-text', detail));
       if (item.admin_note) {
         card.append(el('p', 'request-note', `Catatan admin: ${item.admin_note}`));
@@ -2132,12 +2111,13 @@
     } catch { /* abaikan */ }
     if (name === 'news') loadNews();
     else if (name === 'assistant') openAssistant();
+    else if (name === 'social') loadSocial();
     else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
     else if (name !== 'attendance') loadServicePage(name);
   }
 
   function openPageFromUrl() {
-    const valid = ['attendance', 'leave', 'overtime', 'trip', 'payslip', 'news', 'expense', 'assistant'];
+    const valid = ['attendance', 'leave', 'overtime', 'payslip', 'news', 'expense', 'social', 'assistant'];
     const params = new URLSearchParams(window.location.search);
     const name = params.get('menu') || (window.location.hash || '').replace('#', '');
     if (name && valid.includes(name) && name !== 'attendance') showPage(name);
@@ -2210,11 +2190,106 @@
     }
   }
 
-  const refreshMap = { leave:'leave', overtime:'overtime', trip:'trip', payslip:'payslip' };
+  /* ------------------------------ Sosial media ------------------------ */
+
+  const SOCIAL_ICONS = {
+    instagram:
+      '<rect x="3.5" y="3.5" width="17" height="17" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none"/>',
+    tiktok: '<path d="M14 4v9.5a3.5 3.5 0 1 1-3-3.46"/><path d="M14 4c.4 2.4 2 4 4.5 4.2"/>',
+    facebook:
+      '<path d="M14.5 4.5H17V8h-2.2c-.5 0-.8.3-.8.9V11H17l-.4 3h-2.9v6.5h-3.2V14H8v-3h2.5V8.4c0-2.4 1.4-3.9 4-3.9Z" fill="currentColor" stroke="none"/>',
+    threads:
+      '<circle cx="12" cy="12" r="8.5"/><path d="M9.6 14.4c.6 1 1.6 1.5 2.8 1.5 2.2 0 3.6-1.6 3.6-4 0-2.1-1.1-3.4-3-3.7-1.2-.2-2.3.3-3 1.3"/><path d="M8 11.8c1.3-.4 2.8-.5 4.3-.2 2.3.5 3.7 1.5 4.6 3"/>',
+    x: '<path d="M4.5 4.5h4l4 5.4 4.4-5.4h2.6l-5.6 6.9 6 8.1h-4l-4.3-5.8-4.7 5.8H4.3l6-7.4-5.8-7.6Z" fill="currentColor" stroke="none"/>',
+    youtube:
+      '<rect x="3" y="6" width="18" height="12" rx="4"/><path d="m10.5 9.5 4.5 2.5-4.5 2.5Z" fill="currentColor"/>',
+    linkedin:
+      '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8 10.5V17M8 7.5v.01M12 17v-3.6a2 2 0 0 1 4 0V17"/>',
+    whatsapp:
+      '<path d="M20 11.7a8 8 0 0 1-11.8 7L4 20l1.3-4A8 8 0 1 1 20 11.7Z"/><path d="M9.2 8.6c.3-.6.7-.6 1-.6h.4c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .5-.1.7l-.5.6c-.1.2-.2.3 0 .6.5.9 1.3 1.6 2.2 2.1.2.1.4.1.5 0l.6-.7c.2-.2.4-.2.6-.1l1.6.8c.3.1.4.3.4.5 0 .7-.5 1.7-1.2 1.9-.9.3-2.2.1-3.9-.8-1.6-.9-3-2.4-3.5-3.5-.5-1.2-.3-2.5.2-3.3Z" fill="currentColor" stroke="none"/>',
+    telegram:
+      '<path d="M21 4.5 3.5 11l5.2 1.9L10.5 19l3-4.2 5 3.2 2.5-13.5Z"/><path d="m8.7 12.9 8.6-6.1-6.8 7.2"/>',
+  };
+  const SOCIAL_FALLBACK_ICON =
+    '<path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0l-2.4 2.4a5 5 0 0 0 7.1 7.1l1.4-1.4"/>';
+
+  const socialCache = { at: 0, items: [] };
+
+  function socialUsername(url) {
+    try {
+      const parsed = new URL(url);
+      const path = decodeURIComponent(parsed.pathname).replace(/^\/+/, '').replace(/\/+$/, '');
+      if (parsed.hostname.includes('wa.me')) return path ? `+${path}` : 'WhatsApp';
+      if (path) return `@${path.replace(/^@/, '')}`;
+      return parsed.hostname.replace(/^www\./, '');
+    } catch {
+      return url;
+    }
+  }
+
+  function renderSocialLinks(items) {
+    const list = document.getElementById('socialList');
+    if (!list) return;
+    if (!items.length) {
+      const empty = el('div', 'social-empty');
+      empty.append(el('strong', null, 'Akun belum tersedia'));
+      empty.append(el('p', null, 'Admin belum menambahkan akun sosial media. Silakan cek kembali nanti.'));
+      list.replaceChildren(empty);
+      return;
+    }
+
+    list.replaceChildren();
+    for (const item of items) {
+      const link = el('a', 'social-item');
+      link.href = item.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+
+      const icon = el('span', `social-icon social-${item.key}`);
+      icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SOCIAL_ICONS[item.key] || SOCIAL_FALLBACK_ICON}</svg>`;
+
+      const body = el('span', 'social-body');
+      body.append(el('strong', null, item.label));
+      body.append(el('span', 'social-handle', socialUsername(item.url)));
+
+      const go = el('span', 'social-go', '↗');
+      go.setAttribute('aria-hidden', 'true');
+
+      link.append(icon, body, go);
+      list.append(link);
+    }
+  }
+
+  async function loadSocial(force = false) {
+    const list = document.getElementById('socialList');
+    if (!force && socialCache.items.length && Date.now() - socialCache.at < SERVICE_TTL_MS) {
+      renderSocialLinks(socialCache.items);
+      return;
+    }
+    if (list) list.replaceChildren(el('p', 'empty-state', 'Memuat akun...'));
+    try {
+      const data = await api('/api/social');
+      const items = Array.isArray(data.items) ? data.items : [];
+      socialCache.at = Date.now();
+      socialCache.items = items;
+      renderSocialLinks(items);
+    } catch (error) {
+      if (error.status === 401) {
+        showLogin();
+        return;
+      }
+      if (list) list.replaceChildren(el('p', 'empty-state', error.message));
+    }
+  }
+
+  const refreshMap = { leave:'leave', overtime:'overtime', payslip:'payslip' };
   for (const [id, kind] of Object.entries(refreshMap)) {
     const btn = document.getElementById(id + 'Refresh');
     if (btn) btn.addEventListener('click', () => loadServicePage(kind, true));
   }
+
+  const socialRefresh = document.getElementById('socialRefresh');
+  if (socialRefresh) socialRefresh.addEventListener('click', () => loadSocial(true));
 
   /* ------------------------------ Asisten ----------------------------- */
 
@@ -2226,6 +2301,7 @@
     'Lupa PIN',
     'Aturan cuti',
     'Radius kantor',
+    'Sosial media',
     'Slip gaji',
     'Harga bahan pokok',
   ];
@@ -2234,7 +2310,7 @@
     ['Absensi', 'attendance'],
     ['Cuti', 'leave'],
     ['Lembur', 'overtime'],
-    ['Dinas Luar', 'trip'],
+    ['Sosial Media', 'social'],
     ['Slip Gaji', 'payslip'],
     ['Berita', 'news'],
     ['Catatan', 'expense'],
@@ -2246,7 +2322,7 @@
 
   function assistantGreeting() {
     const name = state.employee?.name ? `, ${state.employee.name.split(' ')[0]}` : '';
-    return `Halo${name}! Saya asisten AbsenKu. Saya bisa membantu soal absensi, cuti, lembur, dinas luar, slip gaji, harga bahan pokok, dan keamanan akun. Pilih pertanyaan cepat di bawah atau tulis pertanyaan Anda.`;
+    return `Halo${name}! Saya asisten AbsenKu. Saya bisa membantu soal absensi, cuti, lembur, slip gaji, sosial media, harga bahan pokok, dan keamanan akun. Pilih pertanyaan cepat di bawah atau tulis pertanyaan Anda.`;
   }
 
   function assistantAnswer(raw) {
@@ -2307,10 +2383,10 @@
         }),
       },
       {
-        keywords: ['dinas', 'perjalanan', 'trip', 'luar kota'],
+        keywords: ['sosial', 'medsos', 'media sosial', 'instagram', 'tiktok', 'facebook', 'threads', 'twitter', 'youtube', 'whatsapp'],
         answer: () => ({
-          text: `Untuk perjalanan dinas, buka menu Dinas Luar lalu isi tanggal mulai, tanggal selesai, tujuan, dan keperluan. Setelah diajukan, status persetujuan muncul di riwayat.`,
-          actions: [{ label: 'Buka Dinas Luar', page: 'trip' }],
+          text: `Akun resmi kantor bisa dibuka di menu Sosial Media. Di sana tersedia tautan Instagram, TikTok, Facebook, Threads, X, YouTube, LinkedIn, WhatsApp, dan Telegram yang sudah diatur admin.`,
+          actions: [{ label: 'Buka Sosial Media', page: 'social' }],
         }),
       },
       {

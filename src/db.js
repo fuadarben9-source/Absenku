@@ -107,24 +107,6 @@ db.exec(`
     ON overtime_requests (employee_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_overtime_requests_status ON overtime_requests (status);
 
-  CREATE TABLE IF NOT EXISTS business_trips (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
-    start_day TEXT NOT NULL,
-    end_day TEXT NOT NULL,
-    destination TEXT NOT NULL,
-    purpose TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-    admin_note TEXT NOT NULL DEFAULT '',
-    reviewed_by TEXT,
-    reviewed_at TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-  );
-
-  CREATE INDEX IF NOT EXISTS idx_business_trips_employee
-    ON business_trips (employee_id, created_at);
-  CREATE INDEX IF NOT EXISTS idx_business_trips_status ON business_trips (status);
-
   CREATE TABLE IF NOT EXISTS payslips (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,

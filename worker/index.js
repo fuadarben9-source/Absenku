@@ -106,6 +106,73 @@ function publicOffice(row) {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Sosial media                                                        */
+/* ------------------------------------------------------------------ */
+
+const SOCIAL_PLATFORMS = [
+  { key: 'instagram', label: 'Instagram', base: 'https://www.instagram.com/' },
+  { key: 'tiktok', label: 'TikTok', base: 'https://www.tiktok.com/@' },
+  { key: 'facebook', label: 'Facebook', base: 'https://www.facebook.com/' },
+  { key: 'threads', label: 'Threads', base: 'https://www.threads.net/@' },
+  { key: 'x', label: 'X (Twitter)', base: 'https://x.com/' },
+  { key: 'youtube', label: 'YouTube', base: 'https://www.youtube.com/@' },
+  { key: 'linkedin', label: 'LinkedIn', base: 'https://www.linkedin.com/company/' },
+  { key: 'whatsapp', label: 'WhatsApp', base: 'https://wa.me/' },
+  { key: 'telegram', label: 'Telegram', base: 'https://t.me/' },
+];
+
+function socialSettingKey(key) {
+  return `social_${key}`;
+}
+
+/** Terima nama pengguna (@akun), nomor WhatsApp, atau tautan lengkap. */
+function normalizeSocialValue(platform, raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value.length > 300) throw httpError(400, `Tautan ${platform.label} terlalu panjang.`);
+
+  if (/^https?:\/\//i.test(value)) {
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw httpError(400, `Tautan ${platform.label} tidak valid.`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw httpError(400, `Tautan ${platform.label} harus berupa alamat http/https.`);
+    }
+    parsed.protocol = 'https:';
+    return parsed.toString();
+  }
+
+  if (platform.key === 'whatsapp' && /^[+\d][\d\s().-]*$/.test(value)) {
+    const digits = value.replace(/\D/g, '');
+    const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits;
+    if (normalized.length < 8 || normalized.length > 15) {
+      throw httpError(400, 'Nomor WhatsApp tidak valid.');
+    }
+    return `https://wa.me/${normalized}`;
+  }
+
+  const username = value.replace(/^@+/, '');
+  if (!/^[A-Za-z0-9._-]+$/.test(username)) {
+    throw httpError(400, `Isi nama pengguna atau tautan lengkap untuk ${platform.label}.`);
+  }
+  return platform.base + username;
+}
+
+async function socialLinks(env, configuredOnly = false) {
+  const rows = await all(env, "SELECT key, value FROM settings WHERE key LIKE 'social_%'");
+  const stored = new Map(rows.map((row) => [row.key, row.value]));
+  const items = SOCIAL_PLATFORMS.map((platform) => ({
+    key: platform.key,
+    label: platform.label,
+    url: stored.get(socialSettingKey(platform.key)) || '',
+  }));
+  return configuredOnly ? items.filter((item) => item.url) : items;
+}
+
 function mapRecord(row, tz) {
   if (!row) return null;
   return {
@@ -719,7 +786,7 @@ app.post('/api/attendance', requireEmployee, async (c) => {
 });
 
 /* ------------------------------------------------------------------ */
-/* Layanan karyawan: cuti, lembur, dinas luar, slip gaji               */
+/* Layanan karyawan: cuti, lembur, slip gaji, sosial media            */
 /* ------------------------------------------------------------------ */
 
 function withNetSalary(row) {
@@ -804,49 +871,6 @@ app.post('/api/overtime', requireEmployee, async (c) => {
   return c.json({ ok: true, message: 'Pengajuan lembur dikirim.', item }, 201);
 });
 
-app.get('/api/trips', requireEmployee, async (c) => {
-  const items = await all(
-    c.env,
-    'SELECT * FROM business_trips WHERE employee_id = ? ORDER BY created_at DESC, id DESC',
-    c.get('employee').id
-  );
-  return c.json({ items });
-});
-
-app.post('/api/trips', requireEmployee, async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const startDay = parseDayValue(body?.start_day, 'Tanggal mulai');
-  const endDay = parseDayValue(body?.end_day, 'Tanggal selesai');
-  parseDateOrder(startDay, endDay);
-  const destination = parseText(body?.destination, 'Tujuan', {
-    required: true,
-    min: 2,
-    max: 120,
-  });
-  const purpose = parseText(body?.purpose, 'Keperluan', {
-    required: true,
-    min: 3,
-    max: 500,
-  });
-
-  await run(
-    c.env,
-    `INSERT INTO business_trips (employee_id, start_day, end_day, destination, purpose)
-     VALUES (?, ?, ?, ?, ?)`,
-    c.get('employee').id,
-    startDay,
-    endDay,
-    destination,
-    purpose
-  );
-  const item = await first(
-    c.env,
-    'SELECT * FROM business_trips WHERE employee_id = ? ORDER BY id DESC LIMIT 1',
-    c.get('employee').id
-  );
-  return c.json({ ok: true, message: 'Pengajuan dinas luar dikirim.', item }, 201);
-});
-
 app.get('/api/payslips', requireEmployee, async (c) => {
   const rows = await all(
     c.env,
@@ -854,6 +878,10 @@ app.get('/api/payslips', requireEmployee, async (c) => {
     c.get('employee').id
   );
   return c.json({ items: rows.map(withNetSalary) });
+});
+
+app.get('/api/social', requireEmployee, async (c) => {
+  return c.json({ items: await socialLinks(c.env, true) });
 });
 
 /* ------------------------------------------------------------------ */
@@ -1497,45 +1525,23 @@ app.put('/api/admin/overtime/:id', requireAdmin, async (c) => {
   return c.json({ ok: true, message: 'Status lembur diperbarui.' });
 });
 
-app.get('/api/admin/trips', requireAdmin, async (c) => {
-  const rawStatus = String(c.req.query('status') || '').trim();
-  const status = rawStatus ? parseReviewStatus(rawStatus) : null;
-  const params = [];
-  let where = '';
-  if (status) {
-    where = 'WHERE t.status = ?';
-    params.push(status);
-  }
-  const items = await all(
-    c.env,
-    `SELECT t.*, e.nip AS employee_nip, e.name AS employee_name
-     FROM business_trips t
-     JOIN employees e ON e.id = t.employee_id
-     ${where}
-     ORDER BY CASE t.status WHEN 'pending' THEN 0 ELSE 1 END, t.created_at DESC, t.id DESC`,
-    ...params
-  );
-  return c.json({ items });
+app.get('/api/admin/social', requireAdmin, async (c) => {
+  return c.json({ items: await socialLinks(c.env, false) });
 });
 
-app.put('/api/admin/trips/:id', requireAdmin, async (c) => {
-  const id = Number(c.req.param('id'));
-  const row = await first(c.env, 'SELECT * FROM business_trips WHERE id = ?', id);
-  if (!row) throw httpError(404, 'Pengajuan dinas luar tidak ditemukan.');
+app.put('/api/admin/social', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const status = parseReviewStatus(body?.status);
-  const note = parseText(body?.admin_note, 'Catatan admin', { max: 500 });
-  await run(
-    c.env,
-    `UPDATE business_trips
-     SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
-     WHERE id = ?`,
-    status,
-    note,
-    c.get('admin').username,
-    id
-  );
-  return c.json({ ok: true, message: 'Status dinas luar diperbarui.' });
+  for (const platform of SOCIAL_PLATFORMS) {
+    if (body?.[platform.key] === undefined) continue;
+    const value = normalizeSocialValue(platform, body[platform.key]);
+    if (value) await setSetting(c.env, socialSettingKey(platform.key), value);
+    else await run(c.env, 'DELETE FROM settings WHERE key = ?', socialSettingKey(platform.key));
+  }
+  return c.json({
+    ok: true,
+    message: 'Akun sosial media disimpan.',
+    items: await socialLinks(c.env, false),
+  });
 });
 
 app.get('/api/admin/payslips', requireAdmin, async (c) => {

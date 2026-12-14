@@ -21,8 +21,9 @@ Tersedia dua cara menjalankan:
 - Selfie langsung dari kamera (tersedia fallback unggah foto).
 - Deteksi GPS real-time, jarak ke kantor, dan validasi radius di server.
 - Ringkasan kehadiran bulan ini, status terlambat, dan riwayat 7 hari.
-- Ajukan cuti, lembur, dan dinas luar serta pantau status persetujuannya.
+- Ajukan cuti dan lembur serta pantau status persetujuannya.
 - Slip gaji, catatan pengeluaran pribadi, dan chat internal dengan admin.
+- **Sosial media:** daftar akun resmi kantor (Instagram, TikTok, Facebook, Threads, X, YouTube, LinkedIn, WhatsApp, Telegram) yang diatur admin.
 - **Berita & info pasar:** harga bahan pokok (beras, cabai, dll.) sesuai GPS kota/kabupaten, cuaca, harga emas, dan saham.
 - **Asisten AbsenKu:** pusat bantuan yang menjawab pertanyaan seputar absensi, cuti, slip gaji, dan fitur lain langsung di aplikasi.
 - **Mode gelap** yang mengikuti tema perangkat dan bisa diganti manual dari bilah atas.
@@ -37,6 +38,7 @@ Tersedia dua cara menjalankan:
 - Kelola karyawan (tambah, edit, reset PIN, aktif/nonaktif).
 - Semua akun admin memiliki panel yang sama; **superadmin** dapat menambah, mengubah, menonaktifkan, dan menghapus akun admin lain.
 - Pengaturan kantor: koordinat, radius GPS, zona waktu, jam masuk/pulang.
+- **Sosial media:** atur tautan/nama pengguna akun resmi yang tampil di aplikasi karyawan.
 
 **Teknis**
 - **Node:** database SQLite bawaan Node (`node:sqlite`) — tanpa server database terpisah.
@@ -278,8 +280,8 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | `POST /api/attendance` | karyawan | Kirim absensi (selfie + GPS). |
 | `GET/POST /api/leaves` | karyawan | Ajukan & lihat pengajuan cuti. |
 | `GET/POST /api/overtime` | karyawan | Ajukan & lihat pengajuan lembur. |
-| `GET/POST /api/trips` | karyawan | Ajukan & lihat dinas luar. |
 | `GET /api/payslips` | karyawan | Slip gaji milik sendiri. |
+| `GET /api/social` | karyawan | Daftar akun sosial media resmi. |
 | `GET/POST/DELETE /api/expenses` | karyawan | Catatan pengeluaran pribadi. |
 | `GET /api/news`, `/api/food-prices` | karyawan | Berita, cuaca, harga pasar & bahan pokok. |
 | `GET/POST /api/chat` | karyawan/admin | Chat internal dua arah. |
@@ -293,7 +295,7 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | `POST /api/admin/sync-sheets` | admin | Kirim rekap rentang tanggal ke Google Sheets. |
 | `GET/PUT /api/admin/leaves/:id` | admin | Tinjau pengajuan cuti. |
 | `GET/PUT /api/admin/overtime/:id` | admin | Tinjau pengajuan lembur. |
-| `GET/PUT /api/admin/trips/:id` | admin | Tinjau pengajuan dinas luar. |
+| `GET/PUT /api/admin/social` | admin | Lihat & atur akun sosial media. |
 | `GET/POST/PUT/DELETE /api/admin/payslips` | admin | Kelola slip gaji. |
 | `GET/POST/PUT/DELETE /api/admin/employees` | admin | Kelola karyawan. |
 | `GET/POST/PUT/DELETE /api/admin/users` | superadmin | Kelola akun admin. |
@@ -323,7 +325,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
 - Verifikasi absensi hanya selfie + radius GPS; tidak ada barcode/QR. Foto karyawan tetap perlu diperiksa bila audit ketat.
 - GPS dapat dimanipulasi pada perangkat yang di-root/jailbreak. Untuk kebutuhan audit tinggi, tambahkan verifikasi perangkat/attestation.
-- Modul cuti, lembur, dinas luar, dan slip gaji sudah tersedia; integrasi penggajian otomatis (payroll) dan penjadwalan shift belum termasuk.
+- Modul cuti, lembur, dan slip gaji sudah tersedia; integrasi penggajian otomatis (payroll) dan penjadwalan shift belum termasuk.
 - Login dibatasi per IP (maksimal 10 percobaan per 10 menit); untuk produksi besar gunakan penyimpanan rate-limit terpusat.
 
 ## Troubleshooting

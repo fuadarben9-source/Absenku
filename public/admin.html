@@ -88,7 +88,7 @@
     <button data-tab="attendance" class="is-active">Absensi</button>
     <button data-tab="leaves">Cuti <span class="tab-badge hidden" id="badgeLeaves">0</span></button>
     <button data-tab="overtime">Lembur <span class="tab-badge hidden" id="badgeOvertime">0</span></button>
-    <button data-tab="trips">Dinas Luar <span class="tab-badge hidden" id="badgeTrips">0</span></button>
+    <button data-tab="social">Sosial Media</button>
     <button data-tab="payslips">Slip Gaji</button>
     <button data-tab="chat">Chat <span class="tab-badge hidden" id="badgeChat">0</span></button>
     <button data-tab="employees">Karyawan</button>
@@ -246,42 +246,59 @@
     </div>
   </section>
 
-  <!-- Dinas Luar -->
-  <section data-panel="trips" class="hidden">
+  <!-- Sosial Media -->
+  <section data-panel="social" class="hidden">
     <div class="panel-head">
       <div>
-        <h2>Pengajuan dinas luar</h2>
-        <p>Tinjau permohonan perjalanan dinas karyawan.</p>
-      </div>
-      <div class="filters">
-        <label>Status
-          <select id="tripFilter">
-            <option value="all">Semua</option>
-            <option value="pending">Menunggu</option>
-            <option value="approved">Disetujui</option>
-            <option value="rejected">Ditolak</option>
-          </select>
-        </label>
-        <button id="refreshTrips" class="btn btn-secondary btn-sm">Muat ulang</button>
+        <h2>Sosial media</h2>
+        <p>Atur akun resmi yang tampil di menu Sosial Media karyawan.</p>
       </div>
     </div>
-    <div class="card table-wrap">
-      <table class="data">
-        <thead>
-          <tr>
-            <th>Karyawan</th>
-            <th>Tujuan</th>
-            <th>Tanggal</th>
-            <th>Keperluan</th>
-            <th>Status</th>
-            <th>Catatan admin</th>
-            <th>Aksi</th>
-          </tr>
-        </thead>
-        <tbody id="tripBody">
-          <tr><td colspan="7" class="empty-state">Memuat data...</td></tr>
-        </tbody>
-      </table>
+    <div class="card office-form-card">
+      <form id="socialForm">
+        <div class="form-grid">
+          <label class="field">
+            <span>Instagram</span>
+            <input id="socialInstagram" placeholder="@akun atau https://instagram.com/akun">
+          </label>
+          <label class="field">
+            <span>TikTok</span>
+            <input id="socialTiktok" placeholder="@akun atau https://tiktok.com/@akun">
+          </label>
+          <label class="field">
+            <span>Facebook</span>
+            <input id="socialFacebook" placeholder="nama halaman atau tautan lengkap">
+          </label>
+          <label class="field">
+            <span>Threads</span>
+            <input id="socialThreads" placeholder="@akun atau https://threads.net/@akun">
+          </label>
+          <label class="field">
+            <span>X (Twitter)</span>
+            <input id="socialX" placeholder="@akun atau https://x.com/akun">
+          </label>
+          <label class="field">
+            <span>YouTube</span>
+            <input id="socialYoutube" placeholder="@kanal atau https://youtube.com/@kanal">
+          </label>
+          <label class="field">
+            <span>LinkedIn</span>
+            <input id="socialLinkedin" placeholder="nama perusahaan atau tautan lengkap">
+          </label>
+          <label class="field">
+            <span>WhatsApp</span>
+            <input id="socialWhatsapp" placeholder="08xxxxxxxxxx atau https://wa.me/62...">
+          </label>
+          <label class="field">
+            <span>Telegram</span>
+            <input id="socialTelegram" placeholder="@akun atau https://t.me/akun">
+          </label>
+        </div>
+        <p class="hint">Isi nama pengguna (contoh: @absenku) atau tautan lengkap. Kosongkan kolom untuk menyembunyikan akun dari aplikasi.</p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary" id="saveSocial">Simpan akun</button>
+        </div>
+      </form>
     </div>
   </section>
 

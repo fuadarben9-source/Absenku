@@ -11,7 +11,7 @@
     attendance: null,
     leaves: [],
     overtime: [],
-    trips: [],
+    social: [],
     payslips: [],
     admin: null,
     adminUsers: [],
@@ -108,10 +108,18 @@
     overtimeFilter: $('#overtimeFilter'),
     refreshOvertime: $('#refreshOvertime'),
     overtimeBody: $('#overtimeBody'),
-    // Dinas luar
-    tripFilter: $('#tripFilter'),
-    refreshTrips: $('#refreshTrips'),
-    tripBody: $('#tripBody'),
+    // Sosial media
+    socialForm: $('#socialForm'),
+    saveSocial: $('#saveSocial'),
+    socialInstagram: $('#socialInstagram'),
+    socialTiktok: $('#socialTiktok'),
+    socialFacebook: $('#socialFacebook'),
+    socialThreads: $('#socialThreads'),
+    socialX: $('#socialX'),
+    socialYoutube: $('#socialYoutube'),
+    socialLinkedin: $('#socialLinkedin'),
+    socialWhatsapp: $('#socialWhatsapp'),
+    socialTelegram: $('#socialTelegram'),
     // Slip gaji
     payslipPeriodFilter: $('#payslipPeriodFilter'),
     refreshPayslips: $('#refreshPayslips'),
@@ -377,7 +385,7 @@
     if (tab === 'attendance') loadAttendance();
     if (tab === 'leaves') loadLeaves();
     if (tab === 'overtime') loadOvertime();
-    if (tab === 'trips') loadTrips();
+    if (tab === 'social') loadSocial();
     if (tab === 'payslips') loadPayslips();
     if (tab === 'employees') loadEmployees();
     if (tab === 'settings') loadOffice();
@@ -1211,16 +1219,14 @@
 
   async function refreshPendingBadges() {
     try {
-      const [l, o, t, c] = await Promise.all([
+      const [l, o, c] = await Promise.all([
         api('/api/admin/leaves?status=pending'),
         api('/api/admin/overtime?status=pending'),
-        api('/api/admin/trips?status=pending'),
         api('/api/admin/chat'),
       ]);
       const set = (id, n) => { const eln = document.getElementById(id); if(!eln) return; eln.textContent = String(n); eln.classList.toggle('hidden', n <= 0); };
       set('badgeLeaves', (l.items||[]).length);
       set('badgeOvertime', (o.items||[]).length);
-      set('badgeTrips', (t.items||[]).length);
       // chat badge: new employee messages since seen (ignore signaling)
       const msgs = (c.items||[]);
       const last = msgs.length ? msgs[msgs.length-1].id : 0;
@@ -1235,7 +1241,7 @@
     } catch { /* abaikan */ }
   }
 
-  /* ------------------------------ Layanan: Cuti/Lembur/Dinas -------------------------- */
+  /* ------------------------------ Layanan: Cuti/Lembur -------------------------- */
 
   function statusBadge(status) {
     const map = { pending:['warn','Menunggu'], approved:['success','Disetujui'], rejected:['danger','Ditolak'] };
@@ -1274,7 +1280,7 @@
     try {
       await api('/api/admin/' + kind + '/' + id, { method:'PUT', body:{ status, admin_note: note.trim() } });
       toast('Status diperbarui.', 'success');
-      if (kind==='leaves') loadLeaves(); else if (kind==='overtime') loadOvertime(); else loadTrips();
+      if (kind==='leaves') loadLeaves(); else if (kind==='overtime') loadOvertime();
       refreshPendingBadges();
     } catch (err) { fail(err); }
   }
@@ -1335,32 +1341,52 @@
   if (els.refreshOvertime) els.refreshOvertime.addEventListener('click', loadOvertime);
   if (els.overtimeFilter) els.overtimeFilter.addEventListener('change', loadOvertime);
 
-  async function loadTrips(){
-    const status = (els.tripFilter && els.tripFilter.value) || 'all';
-    const qs = status && status !== 'all' ? ('?status=' + encodeURIComponent(status)) : '';
+  /* ------------------------------ Sosial media ----------------------- */
+
+  const SOCIAL_FIELDS = {
+    instagram: 'socialInstagram',
+    tiktok: 'socialTiktok',
+    facebook: 'socialFacebook',
+    threads: 'socialThreads',
+    x: 'socialX',
+    youtube: 'socialYoutube',
+    linkedin: 'socialLinkedin',
+    whatsapp: 'socialWhatsapp',
+    telegram: 'socialTelegram',
+  };
+
+  async function loadSocial(){
     try {
-      const data = await api('/api/admin/trips' + qs);
-      state.trips = data.items || [];
-      renderTrips();
+      const data = await api('/api/admin/social');
+      state.social = data.items || [];
+      for (const item of state.social) {
+        const id = SOCIAL_FIELDS[item.key];
+        if (id && els[id]) els[id].value = item.url || '';
+      }
     } catch (err) { fail(err); }
   }
-  function renderTrips(){
-    const tbody = els.tripBody; tbody.textContent='';
-    if(!state.trips.length){ const tr=el('tr'); const td=el('td','empty-state','Belum ada pengajuan dinas luar.'); td.colSpan=7; tr.append(td); tbody.append(tr); return; }
-    for(const item of state.trips){
-      const tr = el('tr');
-      tr.append(empCell(item.employee_name,item.employee_nip));
-      tr.append(el('td',null, item.destination||'-'));
-      tr.append(el('td',null, dayRange(item.start_day,item.end_day)));
-      tr.append(el('td',null, item.purpose||'-'));
-      const st=el('td'); st.append(statusBadge(item.status)); tr.append(st);
-      tr.append(el('td',null, item.admin_note||'-'));
-      const act=el('td'); act.append(actionButtons(item.status, ()=>updateRequest('trips',item.id,'approved'), ()=>updateRequest('trips',item.id,'rejected'))); tr.append(act);
-      tbody.append(tr);
-    }
+
+  if (els.socialForm) {
+    els.socialForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const payload = {};
+      for (const [key, id] of Object.entries(SOCIAL_FIELDS)) {
+        if (els[id]) payload[key] = els[id].value.trim();
+      }
+      els.saveSocial.disabled = true;
+      els.saveSocial.textContent = 'Menyimpan.';
+      try {
+        const data = await api('/api/admin/social', { method: 'PUT', body: payload });
+        state.social = data.items || [];
+        toast('Akun sosial media disimpan.', 'success');
+      } catch (err) {
+        fail(err);
+      } finally {
+        els.saveSocial.disabled = false;
+        els.saveSocial.textContent = 'Simpan akun';
+      }
+    });
   }
-  if (els.refreshTrips) els.refreshTrips.addEventListener('click', loadTrips);
-  if (els.tripFilter) els.tripFilter.addEventListener('change', loadTrips);
 
   /* ------------------------------ Slip gaji -------------------------- */
 
