@@ -20,10 +20,23 @@ CREATE TABLE IF NOT EXISTS employees (
   nip TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   pin TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
   role TEXT NOT NULL DEFAULT 'employee',
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE TABLE IF NOT EXISTS login_otps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_login_otps_email
+  ON login_otps (email, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,6 +226,16 @@ async function ensureChatColumns(env) {
   }
 }
 
+async function ensureEmployeeEmail(env) {
+  try {
+    await run(env, "ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+  } catch (e) { /* column exists */ }
+  await run(
+    env,
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_email ON employees (lower(email)) WHERE email <> ''"
+  );
+}
+
 async function setup(env) {
   // D1.exec() memecah query per baris, jadi skema dijalankan sebagai batch
   // berisi satu statement per elemen.
@@ -222,6 +245,7 @@ async function setup(env) {
     .map((statement) => env.DB.prepare(statement));
   await env.DB.batch(statements);
   await ensureChatColumns(env);
+  await ensureEmployeeEmail(env);
   await seed(env);
 }
 

@@ -16,7 +16,7 @@ Tersedia dua cara menjalankan:
 ## Fitur
 
 **Karyawan**
-- Masuk dengan NIP + PIN.
+- Masuk dengan NIP + PIN, atau **email kantor + kode OTP** (opsional, tanpa Zimbra).
 - Absen masuk & keluar otomatis (satu kali per hari).
 - Selfie langsung dari kamera (tersedia fallback unggah foto).
 - Deteksi GPS real-time, jarak ke kantor, dan validasi radius di server.
@@ -166,6 +166,55 @@ Setelah itu:
 
 > Link foto di spreadsheet mengarah ke `/uploads/...` yang hanya bisa dibuka oleh sesi admin yang sedang login (foto bersifat privat). Buka dari browser tempat Anda login ke panel admin.
 
+## Login OTP via Email (opsional)
+
+Karyawan bisa masuk memakai **email kantor + kode OTP**, tanpa perlu Zimbra. NIP + PIN tetap tersedia sebagai cadangan. Selama email belum dikonfigurasi, tab **Email (OTP)** otomatis disembunyikan.
+
+### 1. Siapkan pengirim email gratis
+
+Pilih salah satu — keduanya memakai API HTTP sehingga bisa jalan di Cloudflare Worker maupun Node:
+
+| Penyedia | Kuota gratis | Yang perlu disiapkan |
+| --- | --- | --- |
+| **Brevo** | ±300 email/hari | API key dari *Settings → SMTP & API → API Keys*, verifikasi alamat pengirim |
+| **Resend** | ±100 email/hari | API key, verifikasi domain (atau alamat sendiri) |
+
+Alamat pengirim harus sudah diverifikasi di penyedia. Untuk produksi, gunakan domain kantor (mis. `noreply@kantor.id`) agar tidak mudah masuk spam.
+
+### 2. Set konfigurasi
+
+**Cloudflare Worker**
+
+```bash
+npx wrangler secret put BREVO_API_KEY     # atau RESEND_API_KEY
+npx wrangler secret put MAIL_FROM         # mis. noreply@kantor.id
+npx wrangler secret put MAIL_FROM_NAME    # mis. AbsenKu
+# opsional: npx wrangler secret put MAIL_PROVIDER   # brevo (default) atau resend
+npx wrangler deploy
+```
+
+**Node (`.env`)**
+
+```ini
+MAIL_PROVIDER=brevo
+BREVO_API_KEY=xkeysib-...
+MAIL_FROM=noreply@kantor.id
+MAIL_FROM_NAME=AbsenKu
+```
+
+Tanpa konfigurasi, kode OTP hanya ditulis ke konsol server / log Worker (khusus pengembangan).
+
+### 3. Isi email karyawan
+
+**Panel Admin → Karyawan → Edit** → isi **Email kantor**. Satu email hanya boleh dipakai satu karyawan.
+
+### Cara kerja & batasan
+
+- Kode 6 digit, berlaku **10 menit**, sekali pakai, maksimal 5 percobaan.
+- Permintaan kode dibatasi 1 kali/60 detik dan 5 kali/jam per email.
+- Kode disimpan sebagai hash; password email tidak pernah disimpan.
+- Jika email gagal terkirim, karyawan tetap bisa masuk dengan NIP + PIN.
+
 ## Langkah pertama (penting)
 
 1. Masuk ke **Panel Admin → Pengaturan**.
@@ -276,6 +325,9 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | Method & path | Akses | Fungsi |
 | --- | --- | --- |
 | `POST /api/login` | publik | Login karyawan (NIP + PIN). |
+| `GET /api/auth/otp/status` | publik | Apakah login email OTP aktif. |
+| `POST /api/auth/otp/request` | publik | Kirim kode OTP ke email karyawan. |
+| `POST /api/auth/otp/verify` | publik | Verifikasi kode OTP & buat sesi karyawan. |
 | `GET /api/status` | karyawan | Status hari ini, kantor, riwayat, ringkasan bulan. |
 | `POST /api/attendance` | karyawan | Kirim absensi (selfie + GPS). |
 | `GET/POST /api/leaves` | karyawan | Ajukan & lihat pengajuan cuti. |
@@ -321,6 +373,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 ## Catatan keamanan & batasan
 
 - **Segera ganti kata sandi default** (`superadmin123` / `admin123`) dan PIN karyawan sebelum dipakai sungguhan — apalagi jika URL-nya publik.
+- Login OTP: kode berlaku 10 menit, disimpan sebagai hash, dan dibatasi per email. Jangan bagikan kode OTP ke siapa pun; admin tidak perlu memintanya.
 - Gunakan HTTPS di produksi; jangan mengekspos panel admin ke internet tanpa perlindungan tambahan (VPN/IP allowlist). Cloudflare Workers sudah HTTPS, tetapi panel admin tetap dapat diakses publik.
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
 - Verifikasi absensi hanya selfie + radius GPS; tidak ada barcode/QR. Foto karyawan tetap perlu diperiksa bila audit ketat.

@@ -66,6 +66,7 @@
     employeeId: $('#employeeId'),
     employeeNip: $('#employeeNip'),
     employeeName: $('#employeeName'),
+    employeeEmail: $('#employeeEmail'),
     employeePin: $('#employeePin'),
     pinHint: $('#pinHint'),
     activeRow: $('#activeRow'),
@@ -653,7 +654,7 @@
     if (!state.employees.length) {
       const tr = el('tr');
       const td = el('td', 'empty-state', 'Belum ada karyawan. Tambahkan karyawan pertama.');
-      td.colSpan = 5;
+      td.colSpan = 6;
       tr.append(td);
       tbody.append(tr);
       return;
@@ -668,6 +669,12 @@
       tr.append(nameCell);
 
       tr.append(el('td', null, employee.nip));
+      if (employee.email) {
+        const emailCell = el('td', 'emp-email', employee.email);
+        tr.append(emailCell);
+      } else {
+        tr.append(el('td', 'muted', '—'));
+      }
 
       const statusCell = el('td');
       statusCell.append(
@@ -703,6 +710,7 @@
     els.employeeNip.value = editing ? employee.nip : '';
     els.employeeNip.disabled = editing;
     els.employeeName.value = editing ? employee.name : '';
+    els.employeeEmail.value = editing ? employee.email || '' : '';
     els.employeePin.value = '';
     els.employeePin.required = !editing;
     els.employeeActive.checked = editing ? Boolean(employee.active) : true;
@@ -740,6 +748,7 @@
     const id = els.employeeId.value;
     const name = els.employeeName.value.trim();
     const nip = els.employeeNip.value.trim();
+    const email = els.employeeEmail.value.trim();
     const pin = els.employeePin.value.trim();
 
     if (!name) {
@@ -759,12 +768,12 @@
     els.employeeSave.textContent = 'Menyimpan…';
     try {
       if (id) {
-        const body = { name, active: els.employeeActive.checked };
+        const body = { name, email, active: els.employeeActive.checked };
         if (pin) body.pin = pin;
         await api(`/api/admin/employees/${id}`, { method: 'PUT', body });
         toast('Data karyawan diperbarui.', 'success');
       } else {
-        await api('/api/admin/employees', { method: 'POST', body: { nip, name, pin } });
+        await api('/api/admin/employees', { method: 'POST', body: { nip, name, email, pin } });
         toast('Karyawan baru berhasil ditambahkan.', 'success');
       }
       closeEmployeeModal();

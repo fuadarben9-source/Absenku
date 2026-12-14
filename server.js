@@ -124,7 +124,7 @@ function clearLoginFailures(req) {
 }
 
 function publicEmployee(row) {
-  return { id: row.id, nip: row.nip, name: row.name, role: row.role };
+  return { id: row.id, nip: row.nip, name: row.name, role: row.role, email: row.email || '' };
 }
 
 function publicAdmin(row) {
@@ -161,6 +161,130 @@ function publicOffice(row) {
     work_start: row.work_start,
     work_end: row.work_end,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Email & kode OTP                                                    */
+/* ------------------------------------------------------------------ */
+
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_RESEND_MS = 60 * 1000;
+const OTP_HOURLY_LIMIT = 5;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_WINDOW_MS = 60 * 60 * 1000;
+
+/** Ubah input menjadi email huruf kecil yang valid, atau string kosong. */
+function normalizeEmail(raw) {
+  const email = String(raw ?? '').trim().toLowerCase();
+  if (!email || email.length > 160) return '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return '';
+  return email;
+}
+
+function maskEmail(email) {
+  const [user, domain] = String(email || '').split('@');
+  if (!domain || !user) return email || '';
+  return `${user.slice(0, 1)}${'*'.repeat(Math.max(1, user.length - 1))}@${domain}`;
+}
+
+function mailConfig() {
+  const provider =
+    String(process.env.MAIL_PROVIDER || (process.env.RESEND_API_KEY ? 'resend' : 'brevo'))
+      .trim()
+      .toLowerCase() === 'resend'
+      ? 'resend'
+      : 'brevo';
+  const apiKey = String(
+    provider === 'resend' ? process.env.RESEND_API_KEY : process.env.BREVO_API_KEY
+  ).trim();
+  const from = normalizeEmail(process.env.MAIL_FROM);
+  const fromName = String(process.env.MAIL_FROM_NAME || 'AbsenKu').trim().slice(0, 80);
+  return { provider, apiKey, from, fromName, configured: Boolean(apiKey && from) };
+}
+
+/** Error yang pesannya aman ditampilkan ke pengguna. */
+function exposedError(status, message) {
+  const error = httpError(status, message);
+  error.expose = true;
+  return error;
+}
+
+/** Kirim email lewat API HTTP (Brevo atau Resend) agar sama untuk Node & Worker. */
+async function sendMail({ to, subject, text, html }) {
+  const config = mailConfig();
+  if (!config.configured) {
+    throw exposedError(503, 'Pengiriman email belum diaktifkan. Hubungi admin kantor.');
+  }
+
+  let response;
+  try {
+    if (config.provider === 'resend') {
+      response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${config.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: `${config.fromName} <${config.from}>`,
+          to: [to],
+          subject,
+          text,
+          html,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+    } else {
+      response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': config.apiKey,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: config.fromName, email: config.from },
+          to: [{ email: to }],
+          subject,
+          textContent: text,
+          htmlContent: html,
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+    }
+  } catch (error) {
+    console.error('Gagal menghubungi layanan email:', error.message);
+    throw exposedError(502, 'Gagal menghubungi layanan email. Coba lagi nanti.');
+  }
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    console.error('Layanan email menolak permintaan:', response.status, detail.slice(0, 300));
+    throw exposedError(502, 'Gagal mengirim email. Coba lagi nanti.');
+  }
+}
+
+function otpEmailContent(code) {
+  const text = [
+    `Kode OTP AbsenKu Anda: ${code}`,
+    '',
+    'Kode berlaku 10 menit dan hanya bisa dipakai sekali.',
+    'Jika Anda tidak meminta kode ini, abaikan email ini.',
+  ].join('\n');
+  const html = `
+    <div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">
+      <p style="margin:0 0 8px;font-size:13px;color:#64748b">AbsenKu</p>
+      <h2 style="margin:0 0 12px;font-size:20px">Kode login Anda</h2>
+      <p style="margin:0 0 16px;font-size:14px;line-height:1.6">Masukkan kode berikut di halaman login:</p>
+      <p style="margin:0 0 16px;font-size:32px;font-weight:800;letter-spacing:8px;color:#4338ca">${code}</p>
+      <p style="margin:0 0 8px;font-size:13px;line-height:1.6;color:#475569">Kode berlaku 10 menit dan hanya bisa dipakai sekali.</p>
+      <p style="margin:0;font-size:12px;line-height:1.6;color:#94a3b8">Jika Anda tidak meminta kode ini, abaikan email ini.</p>
+    </div>`;
+  return { text, html };
+}
+
+function generateOtp() {
+  return String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 }
 
 /* ------------------------------------------------------------------ */
@@ -240,7 +364,7 @@ function requireEmployee(req, res, next) {
     return res.status(401).json({ error: 'Sesi berakhir. Silakan masuk kembali.' });
   }
   const employee = db
-    .prepare('SELECT id, nip, name, role, active FROM employees WHERE id = ?')
+    .prepare('SELECT id, nip, name, role, active, email FROM employees WHERE id = ?')
     .get(session.employeeId);
   if (!employee || !employee.active) {
     sessions.delete(session.sid);
@@ -569,6 +693,117 @@ app.post('/api/login', (req, res, next) => {
       noteLoginFailure(req);
       throw httpError(401, 'NIP atau PIN salah.');
     }
+    clearLoginFailures(req);
+
+    endSession(req, res);
+    const sid = createSession({ role: 'employee', employeeId: employee.id });
+    res.cookie('absensiku_sid', sid, {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: SESSION_TTL_MS,
+    });
+    res.json({ employee: publicEmployee(employee) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* Login karyawan dengan kode OTP yang dikirim ke email kantor. */
+
+app.get('/api/auth/otp/status', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ enabled: mailConfig().configured });
+});
+
+app.post('/api/auth/otp/request', async (req, res, next) => {
+  try {
+    throttleLogin(req);
+    const email = normalizeEmail(req.body?.email);
+    if (!email) throw httpError(400, 'Alamat email tidak valid.');
+
+    const employee = db
+      .prepare("SELECT * FROM employees WHERE email = ? AND email <> ''")
+      .get(email);
+    if (!employee) throw httpError(404, 'Email belum terdaftar. Hubungi admin kantor.');
+    if (!employee.active) throw httpError(403, 'Akun tidak aktif. Hubungi admin kantor.');
+
+    const now = Date.now();
+    const last = db
+      .prepare('SELECT created_at FROM login_otps WHERE email = ? ORDER BY created_at DESC LIMIT 1')
+      .get(email);
+    if (last && now - Number(last.created_at) < OTP_RESEND_MS) {
+      const wait = Math.max(1, Math.ceil((OTP_RESEND_MS - (now - Number(last.created_at))) / 1000));
+      throw httpError(429, `Tunggu ${wait} detik sebelum meminta kode lagi.`);
+    }
+    const hourly = db
+      .prepare('SELECT COUNT(*) AS total FROM login_otps WHERE email = ? AND created_at > ?')
+      .get(email, now - OTP_WINDOW_MS).total;
+    if (Number(hourly) >= OTP_HOURLY_LIMIT) {
+      throw httpError(429, 'Terlalu banyak permintaan kode. Coba lagi dalam satu jam.');
+    }
+
+    const code = generateOtp();
+    const config = mailConfig();
+    if (config.configured) {
+      const { text, html } = otpEmailContent(code);
+      await sendMail({ to: email, subject: 'Kode OTP login AbsenKu', text, html });
+    } else {
+      // Mode pengembangan: tanpa penyedia email, kode tampil di konsol server.
+      console.log(`[AbsenKu] Kode OTP untuk ${email}: ${code}`);
+    }
+
+    db.prepare('DELETE FROM login_otps WHERE email = ? OR expires_at < ?').run(email, now);
+    db.prepare(
+      'INSERT INTO login_otps (email, code_hash, attempts, expires_at, created_at) VALUES (?, ?, 0, ?, ?)'
+    ).run(email, hashPin(code), now + OTP_TTL_MS, now);
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      message: 'Kode OTP dikirim ke email Anda.',
+      email_hint: maskEmail(email),
+      expires_in: Math.round(OTP_TTL_MS / 1000),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.post('/api/auth/otp/verify', async (req, res, next) => {
+  try {
+    throttleLogin(req);
+    const email = normalizeEmail(req.body?.email);
+    const code = String(req.body?.code || '').replace(/\D/g, '').slice(0, 8);
+    if (!email) throw httpError(400, 'Alamat email tidak valid.');
+    if (code.length !== 6) throw httpError(400, 'Kode OTP harus 6 digit.');
+
+    const now = Date.now();
+    const row = db
+      .prepare(
+        'SELECT * FROM login_otps WHERE email = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
+      )
+      .get(email, now);
+    if (!row) throw httpError(401, 'Kode OTP tidak valid atau sudah kedaluwarsa. Minta kode baru.');
+    if (Number(row.attempts) >= OTP_MAX_ATTEMPTS) {
+      db.prepare('DELETE FROM login_otps WHERE id = ?').run(row.id);
+      throw httpError(429, 'Terlalu banyak percobaan. Minta kode baru.');
+    }
+    if (!verifyPin(code, row.code_hash)) {
+      db.prepare('UPDATE login_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+      noteLoginFailure(req);
+      throw httpError(401, 'Kode OTP salah. Periksa kembali email Anda.');
+    }
+
+    const employee = db
+      .prepare("SELECT * FROM employees WHERE email = ? AND email <> ''")
+      .get(email);
+    if (!employee || !employee.active) {
+      db.prepare('DELETE FROM login_otps WHERE email = ?').run(email);
+      throw httpError(403, 'Akun tidak aktif. Hubungi admin kantor.');
+    }
+
+    db.prepare('DELETE FROM login_otps WHERE email = ?').run(email);
     clearLoginFailures(req);
 
     endSession(req, res);
@@ -1615,7 +1850,7 @@ app.delete('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
 app.get('/api/admin/employees', requireAdmin, (req, res) => {
   const rows = db
     .prepare(
-      `SELECT e.id, e.nip, e.name, e.active, e.created_at,
+      `SELECT e.id, e.nip, e.name, e.email, e.active, e.created_at,
               (SELECT COUNT(*) FROM attendance a WHERE a.employee_id = e.id) AS attendance_count
        FROM employees e
        ORDER BY e.active DESC, e.name ASC`
@@ -1629,6 +1864,7 @@ app.post('/api/admin/employees', requireAdmin, (req, res, next) => {
     const nip = String(req.body?.nip || '').trim();
     const name = String(req.body?.name || '').trim();
     const pin = String(req.body?.pin || '').trim();
+    const email = normalizeEmail(req.body?.email);
     if (!/^[A-Za-z0-9._-]{3,24}$/.test(nip)) {
       throw httpError(400, 'NIP harus 3-24 karakter (huruf, angka, titik, garis bawah, strip).');
     }
@@ -1638,13 +1874,21 @@ app.post('/api/admin/employees', requireAdmin, (req, res, next) => {
     if (!/^.{4,32}$/.test(pin)) {
       throw httpError(400, 'PIN harus 4-32 karakter.');
     }
+    if (String(req.body?.email || '').trim() && !email) {
+      throw httpError(400, 'Format email tidak valid.');
+    }
+    if (email && db.prepare('SELECT id FROM employees WHERE email = ?').get(email)) {
+      throw httpError(409, 'Email sudah dipakai karyawan lain.');
+    }
     const exists = db.prepare('SELECT id FROM employees WHERE nip = ?').get(nip);
     if (exists) throw httpError(409, 'NIP sudah digunakan.');
 
     const result = db
-      .prepare('INSERT INTO employees (nip, name, pin, role) VALUES (?, ?, ?, ?)')
-      .run(nip, name, hashPin(pin), 'employee');
-    const employee = db.prepare('SELECT id, nip, name, active FROM employees WHERE id = ?').get(result.lastInsertRowid);
+      .prepare('INSERT INTO employees (nip, name, pin, email, role) VALUES (?, ?, ?, ?, ?)')
+      .run(nip, name, hashPin(pin), email, 'employee');
+    const employee = db
+      .prepare('SELECT id, nip, name, email, active FROM employees WHERE id = ?')
+      .get(result.lastInsertRowid);
     res.status(201).json({ employee });
   } catch (err) {
     next(err);
@@ -1660,6 +1904,19 @@ app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
     const name = req.body?.name !== undefined ? String(req.body.name).trim() : employee.name;
     if (name.length < 2 || name.length > 80) throw httpError(400, 'Nama harus 2-80 karakter.');
 
+    let email = employee.email || '';
+    if (req.body?.email !== undefined) {
+      const rawEmail = String(req.body.email || '').trim();
+      email = normalizeEmail(rawEmail);
+      if (rawEmail && !email) throw httpError(400, 'Format email tidak valid.');
+      if (email) {
+        const duplicate = db
+          .prepare('SELECT id FROM employees WHERE email = ? AND id != ?')
+          .get(email, id);
+        if (duplicate) throw httpError(409, 'Email sudah dipakai karyawan lain.');
+      }
+    }
+
     const active =
       req.body?.active === undefined ? employee.active : req.body.active === true || req.body.active === 1 ? 1 : 0;
 
@@ -1670,8 +1927,16 @@ app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
       pinHash = hashPin(pin);
     }
 
-    db.prepare('UPDATE employees SET name = ?, active = ?, pin = ? WHERE id = ?').run(name, active, pinHash, id);
-    const updated = db.prepare('SELECT id, nip, name, active, created_at FROM employees WHERE id = ?').get(id);
+    db.prepare('UPDATE employees SET name = ?, active = ?, pin = ?, email = ? WHERE id = ?').run(
+      name,
+      active,
+      pinHash,
+      email,
+      id
+    );
+    const updated = db
+      .prepare('SELECT id, nip, name, email, active, created_at FROM employees WHERE id = ?')
+      .get(id);
     res.json({ employee: updated });
   } catch (err) {
     next(err);
@@ -1880,8 +2145,10 @@ app.use((err, req, res, next) => {
   let message = err.message || 'Terjadi kesalahan pada server.';
   if (status >= 500) {
     console.error(err);
-    message = 'Terjadi kesalahan pada server.';
-    status = 500;
+    if (!err.expose) {
+      message = 'Terjadi kesalahan pada server.';
+      status = 500;
+    }
   }
   if (err.type === 'entity.too.large') {
     status = 413;

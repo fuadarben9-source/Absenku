@@ -31,10 +31,23 @@ db.exec(`
     nip TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
     pin TEXT NOT NULL,
+    email TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'employee',
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
+
+  CREATE TABLE IF NOT EXISTS login_otps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_login_otps_email
+    ON login_otps (email, created_at DESC);
 
   CREATE TABLE IF NOT EXISTS admins (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -156,6 +169,13 @@ db.exec(`
   ]) {
     try { db.exec(col); } catch (e) { /* kolom sudah ada */ }
   }
+
+  // Migrasi kolom email karyawan untuk login OTP (aman jika sudah ada).
+  try { db.exec("ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch (e) { /* kolom sudah ada */ }
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_email
+      ON employees (lower(email)) WHERE email <> '';
+  `);
 
 const getSettingStmt = db.prepare('SELECT value FROM settings WHERE key = ?');
 const setSettingStmt = db.prepare(

@@ -443,6 +443,54 @@ a {
   line-height: 1.5;
 }
 
+.login-switch {
+  display: flex;
+  gap: 5px;
+  margin: 0 0 20px;
+  padding: 4px;
+  border-radius: 13px;
+  background: #eef2f8;
+}
+
+.login-switch-btn {
+  flex: 1 1 0;
+  border: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: transparent;
+  color: #64748b;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.login-switch-btn:hover {
+  color: var(--ink-soft);
+}
+
+.login-switch-btn.is-active {
+  background: #fff;
+  color: #4338ca;
+  box-shadow: 0 3px 10px -4px rgba(30, 27, 75, 0.4);
+}
+
+#otpSend {
+  margin-bottom: 4px;
+}
+
+#otpCodeWrap {
+  margin-top: 16px;
+}
+
+#otpCode {
+  letter-spacing: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .field {
   display: block;
   margin-bottom: 15px;
@@ -1702,6 +1750,14 @@ table.data tbody tr:hover {
   margin-top: 1px;
 }
 
+.emp-email {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #64748b;
+  font-size: 12px;
+}
+
 .time-main {
   font-variant-numeric: tabular-nums;
   font-weight: 650;
@@ -2746,6 +2802,19 @@ html[data-theme="dark"] .chat-panel {
 
 html[data-theme="dark"] .login-panel {
   background: #111c2e;
+}
+
+html[data-theme="dark"] .login-switch {
+  background: #16243a;
+}
+
+html[data-theme="dark"] .login-switch-btn {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .login-switch-btn.is-active {
+  background: #223550;
+  color: #c7d2fe;
 }
 
 html[data-theme="dark"] .app-menu {

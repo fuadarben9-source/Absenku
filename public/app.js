@@ -29,6 +29,16 @@
     nip: $('#nip'),
     pin: $('#pin'),
     togglePin: $('#togglePin'),
+    loginSwitch: $('#loginSwitch'),
+    loginEmailTab: $('#loginEmailTab'),
+    otpForm: $('#otpForm'),
+    otpEmail: $('#otpEmail'),
+    otpSend: $('#otpSend'),
+    otpCodeWrap: $('#otpCodeWrap'),
+    otpCode: $('#otpCode'),
+    otpVerify: $('#otpVerify'),
+    otpHint: $('#otpHint'),
+    otpError: $('#otpError'),
     toast: $('#toast'),
     userName: $('#userName'),
     userNip: $('#userNip'),
@@ -247,6 +257,8 @@
     els.loginView.classList.remove('hidden');
     els.loginBtn.disabled = false;
     els.loginBtn.textContent = 'Masuk';
+    setAuthMode('pin');
+    resetOtpFlow();
     if (state.clockTimer) clearInterval(state.clockTimer);
     stopChatPolling();
     stopChatBackgroundPoll();
@@ -268,6 +280,18 @@
     els.appView.classList.remove('hidden');
   }
 
+  async function enterApp() {
+    showApp();
+    startClock();
+    await loadStatus();
+    updateMainLocation();
+    openPageFromUrl();
+    prefetchSocial();
+    toast('Selamat datang kembali.', 'success');
+  }
+
+  /* Masuk dengan NIP + PIN */
+
   els.loginForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     els.loginError.classList.add('hidden');
@@ -283,19 +307,136 @@
     try {
       await api('/api/login', { method: 'POST', body: { nip, pin } });
       els.pin.value = '';
-      showApp();
-      startClock();
-      await loadStatus();
-      updateMainLocation();
-      openPageFromUrl();
-      prefetchSocial();
-      toast('Selamat datang kembali.', 'success');
+      await enterApp();
     } catch (error) {
       els.loginError.textContent = error.message;
       els.loginError.classList.remove('hidden');
     } finally {
       els.loginBtn.disabled = false;
       els.loginBtn.textContent = 'Masuk';
+    }
+  });
+
+  /* Masuk dengan email + kode OTP */
+
+  const otpState = { sent: false, cooldown: 0, timer: null };
+
+  function showOtpError(message) {
+    els.otpError.textContent = message;
+    els.otpError.classList.remove('hidden');
+  }
+
+  function resetOtpFlow() {
+    otpState.sent = false;
+    otpState.cooldown = 0;
+    if (otpState.timer) {
+      clearInterval(otpState.timer);
+      otpState.timer = null;
+    }
+    els.otpForm.reset();
+    els.otpCodeWrap.classList.add('hidden');
+    els.otpHint.textContent = '';
+    els.otpError.classList.add('hidden');
+    els.otpSend.disabled = false;
+    els.otpSend.textContent = 'Kirim kode OTP';
+  }
+
+  function startOtpCooldown(seconds) {
+    otpState.cooldown = seconds;
+    if (otpState.timer) clearInterval(otpState.timer);
+    const tick = () => {
+      if (otpState.cooldown <= 0) {
+        clearInterval(otpState.timer);
+        otpState.timer = null;
+        els.otpSend.disabled = false;
+        els.otpSend.textContent = 'Kirim ulang kode';
+        return;
+      }
+      els.otpSend.disabled = true;
+      els.otpSend.textContent = `Kirim ulang (${otpState.cooldown}s)`;
+      otpState.cooldown -= 1;
+    };
+    tick();
+    otpState.timer = setInterval(tick, 1000);
+  }
+
+  function setAuthMode(mode) {
+    const emailMode = mode === 'email';
+    $$('.login-switch-btn').forEach((button) => {
+      const active = button.dataset.authMode === mode;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    els.loginForm.classList.toggle('hidden', emailMode);
+    els.otpForm.classList.toggle('hidden', !emailMode);
+    els.loginError.classList.add('hidden');
+    els.otpError.classList.add('hidden');
+    if (emailMode) els.otpEmail.focus();
+    else els.nip.focus();
+  }
+
+  $$('.login-switch-btn').forEach((button) => {
+    button.addEventListener('click', () => setAuthMode(button.dataset.authMode));
+  });
+
+  async function loadAuthModes() {
+    try {
+      const data = await api('/api/auth/otp/status', { cache: 'no-store' });
+      els.loginEmailTab.classList.toggle('hidden', !data.enabled);
+    } catch {
+      els.loginEmailTab.classList.add('hidden');
+    }
+  }
+
+  els.otpSend.addEventListener('click', async () => {
+    if (otpState.cooldown > 0) return;
+    els.otpError.classList.add('hidden');
+    const email = els.otpEmail.value.trim();
+    if (!email) {
+      showOtpError('Email wajib diisi.');
+      return;
+    }
+    els.otpSend.disabled = true;
+    els.otpSend.textContent = 'Mengirim…';
+    try {
+      const data = await api('/api/auth/otp/request', { method: 'POST', body: { email } });
+      otpState.sent = true;
+      els.otpCodeWrap.classList.remove('hidden');
+      els.otpHint.textContent = `Kode dikirim ke ${data.email_hint || email}. Berlaku 10 menit.`;
+      startOtpCooldown(60);
+      els.otpCode.focus();
+    } catch (error) {
+      els.otpSend.disabled = false;
+      els.otpSend.textContent = 'Kirim kode OTP';
+      showOtpError(error.message);
+    }
+  });
+
+  els.otpForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    els.otpError.classList.add('hidden');
+    const email = els.otpEmail.value.trim();
+    const code = els.otpCode.value.replace(/\D/g, '').slice(0, 6);
+    if (!otpState.sent) {
+      showOtpError('Minta kode OTP terlebih dahulu.');
+      return;
+    }
+    if (code.length !== 6) {
+      showOtpError('Masukkan 6 digit kode OTP.');
+      return;
+    }
+    els.otpVerify.disabled = true;
+    els.otpVerify.textContent = 'Memverifikasi…';
+    try {
+      await api('/api/auth/otp/verify', { method: 'POST', body: { email, code } });
+      resetOtpFlow();
+      setAuthMode('pin');
+      await enterApp();
+    } catch (error) {
+      showOtpError(error.message);
+    } finally {
+      els.otpVerify.disabled = false;
+      els.otpVerify.textContent = 'Masuk dengan kode';
     }
   });
 
@@ -2659,4 +2800,5 @@
   }
 
   init();
+  loadAuthModes();
 })();

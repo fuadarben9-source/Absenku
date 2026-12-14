@@ -145,7 +145,7 @@
     <div class="panel-head">
       <div>
         <h2>Karyawan</h2>
-        <p>Kelola akun NIP dan PIN untuk masuk ke aplikasi absensi.</p>
+        <p>Kelola akun NIP, PIN, dan email untuk masuk ke aplikasi absensi.</p>
       </div>
       <button id="addEmployee" class="btn btn-primary btn-sm">+ Tambah karyawan</button>
     </div>
@@ -156,13 +156,14 @@
           <tr>
             <th>Nama</th>
             <th>NIP</th>
+            <th>Email</th>
             <th>Status</th>
             <th>Total absensi</th>
             <th>Aksi</th>
           </tr>
         </thead>
         <tbody id="employeeBody">
-          <tr><td colspan="5" class="empty-state">Memuat data…</td></tr>
+          <tr><td colspan="6" class="empty-state">Memuat data…</td></tr>
         </tbody>
       </table>
     </div>
@@ -499,6 +500,10 @@
       <label class="field">
         <span>Nama lengkap</span>
         <input id="employeeName" maxlength="80" required placeholder="Nama karyawan" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Email kantor <small class="muted">(opsional, untuk login OTP)</small></span>
+        <input id="employeeEmail" type="email" maxlength="160" placeholder="nama@kantor.id" autocomplete="off">
       </label>
       <label class="field">
         <span>PIN <small class="muted" id="pinHint"></small></span>

@@ -76,6 +76,11 @@
         <p class="muted">Gunakan NIP dan PIN yang diberikan admin kantor.</p>
       </div>
 
+      <div id="loginSwitch" class="login-switch" role="tablist" aria-label="Cara masuk">
+        <button type="button" class="login-switch-btn is-active" data-auth-mode="pin" role="tab" aria-selected="true">NIP &amp; PIN</button>
+        <button type="button" class="login-switch-btn hidden" id="loginEmailTab" data-auth-mode="email" role="tab" aria-selected="false">Email (OTP)</button>
+      </div>
+
       <form id="loginForm" novalidate>
         <label class="field">
           <span>NIP</span>
@@ -92,6 +97,23 @@
         </label>
         <button class="btn btn-primary btn-lg btn-block" type="submit" id="loginBtn">Masuk</button>
         <p id="loginError" class="form-error hidden" role="alert"></p>
+      </form>
+
+      <form id="otpForm" class="hidden" novalidate>
+        <label class="field">
+          <span>Email kantor</span>
+          <input id="otpEmail" type="email" maxlength="160" autocomplete="email" inputmode="email" placeholder="nama@kantor.id" required>
+        </label>
+        <button type="button" id="otpSend" class="btn btn-secondary btn-block">Kirim kode OTP</button>
+        <div id="otpCodeWrap" class="hidden">
+          <label class="field">
+            <span>Kode OTP</span>
+            <input id="otpCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digit" required>
+          </label>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" id="otpVerify">Masuk dengan kode</button>
+          <p id="otpHint" class="hint"></p>
+        </div>
+        <p id="otpError" class="form-error hidden" role="alert"></p>
       </form>
 
       <div class="demo-box">
