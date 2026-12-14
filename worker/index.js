@@ -162,15 +162,25 @@ function normalizeSocialValue(platform, raw) {
   return platform.base + username;
 }
 
+const SOCIAL_CACHE_TTL_MS = 30 * 1000;
+let socialCache = { at: 0, items: null };
+
+/* Cache singkat di memori isolate: halaman Sosial Media dibuka berkali-kali,
+   jadi tidak perlu query D1 pada setiap permintaan. */
 async function socialLinks(env, configuredOnly = false) {
-  const rows = await all(env, "SELECT key, value FROM settings WHERE key LIKE 'social_%'");
-  const stored = new Map(rows.map((row) => [row.key, row.value]));
-  const items = SOCIAL_PLATFORMS.map((platform) => ({
-    key: platform.key,
-    label: platform.label,
-    url: stored.get(socialSettingKey(platform.key)) || '',
-  }));
-  return configuredOnly ? items.filter((item) => item.url) : items;
+  if (!socialCache.items || Date.now() - socialCache.at > SOCIAL_CACHE_TTL_MS) {
+    const rows = await all(env, "SELECT key, value FROM settings WHERE key LIKE 'social_%'");
+    const stored = new Map(rows.map((row) => [row.key, row.value]));
+    socialCache = {
+      at: Date.now(),
+      items: SOCIAL_PLATFORMS.map((platform) => ({
+        key: platform.key,
+        label: platform.label,
+        url: stored.get(socialSettingKey(platform.key)) || '',
+      })),
+    };
+  }
+  return configuredOnly ? socialCache.items.filter((item) => item.url) : socialCache.items;
 }
 
 function mapRecord(row, tz) {
@@ -881,6 +891,7 @@ app.get('/api/payslips', requireEmployee, async (c) => {
 });
 
 app.get('/api/social', requireEmployee, async (c) => {
+  c.header('Cache-Control', 'no-store');
   return c.json({ items: await socialLinks(c.env, true) });
 });
 
@@ -1526,17 +1537,30 @@ app.put('/api/admin/overtime/:id', requireAdmin, async (c) => {
 });
 
 app.get('/api/admin/social', requireAdmin, async (c) => {
+  c.header('Cache-Control', 'no-store');
   return c.json({ items: await socialLinks(c.env, false) });
 });
 
 app.put('/api/admin/social', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
+  const statements = [];
   for (const platform of SOCIAL_PLATFORMS) {
     if (body?.[platform.key] === undefined) continue;
     const value = normalizeSocialValue(platform, body[platform.key]);
-    if (value) await setSetting(c.env, socialSettingKey(platform.key), value);
-    else await run(c.env, 'DELETE FROM settings WHERE key = ?', socialSettingKey(platform.key));
+    const key = socialSettingKey(platform.key);
+    statements.push(
+      value
+        ? c.env.DB
+            .prepare(
+              'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
+            )
+            .bind(key, value)
+        : c.env.DB.prepare('DELETE FROM settings WHERE key = ?').bind(key)
+    );
   }
+  // Satu batch = satu perjalanan ke D1, bukan satu per platform.
+  if (statements.length) await c.env.DB.batch(statements);
+  socialCache = { at: 0, items: null };
   return c.json({
     ok: true,
     message: 'Akun sosial media disimpan.',

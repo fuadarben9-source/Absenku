@@ -802,6 +802,7 @@ app.get('/api/payslips', requireEmployee, (req, res) => {
 });
 
 app.get('/api/social', requireEmployee, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json({ items: socialLinks(true) });
 });
 
@@ -1482,6 +1483,7 @@ app.put('/api/admin/overtime/:id', requireAdmin, (req, res, next) => {
 });
 
 app.get('/api/admin/social', requireAdmin, (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json({ items: socialLinks(false) });
 });
 

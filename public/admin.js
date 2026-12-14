@@ -12,6 +12,8 @@
     leaves: [],
     overtime: [],
     social: [],
+    socialAt: 0,
+    socialLoaded: false,
     payslips: [],
     admin: null,
     adminUsers: [],
@@ -251,6 +253,9 @@
       /* abaikan */
     }
     state.admin = null;
+    state.social = [];
+    state.socialAt = 0;
+    state.socialLoaded = false;
     showLogin();
     els.password.focus();
   });
@@ -1355,10 +1360,16 @@
     telegram: 'socialTelegram',
   };
 
-  async function loadSocial(){
+  async function loadSocial(force = false){
+    if (!force && state.socialLoaded && Date.now() - state.socialAt < 60 * 1000) return;
     try {
       const data = await api('/api/admin/social');
       state.social = data.items || [];
+      state.socialAt = Date.now();
+      state.socialLoaded = true;
+      for (const id of Object.values(SOCIAL_FIELDS)) {
+        if (els[id]) els[id].value = '';
+      }
       for (const item of state.social) {
         const id = SOCIAL_FIELDS[item.key];
         if (id && els[id]) els[id].value = item.url || '';
@@ -1378,6 +1389,8 @@
       try {
         const data = await api('/api/admin/social', { method: 'PUT', body: payload });
         state.social = data.items || [];
+        state.socialAt = Date.now();
+        state.socialLoaded = true;
         toast('Akun sosial media disimpan.', 'success');
       } catch (err) {
         fail(err);

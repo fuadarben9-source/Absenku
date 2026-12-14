@@ -3,7 +3,7 @@
    Data sensitif (/api) dan foto (/uploads) tidak pernah disimpan di cache. */
 'use strict';
 
-const VERSION = 'absenku-v3';
+const VERSION = 'absenku-v4';
 const SHELL_CACHE = `${VERSION}-shell`;
 const ASSET_CACHE = `${VERSION}-assets`;
 const SHELL_FILES = [

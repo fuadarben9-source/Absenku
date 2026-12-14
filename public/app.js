@@ -85,7 +85,7 @@
 
   /* ------------------------------ Helper ------------------------------ */
 
-  async function api(path, { method = 'GET', body } = {}) {
+  async function api(path, { method = 'GET', body, cache } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), body ? 45000 : 20000);
     try {
@@ -94,6 +94,7 @@
         credentials: 'same-origin',
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: body ? JSON.stringify(body) : undefined,
+        cache,
         signal: controller.signal,
       });
       let data = {};
@@ -257,6 +258,7 @@
     serviceCache.clear();
     socialCache.at = 0;
     socialCache.items = [];
+    socialCache.loaded = false;
     assistantMessages = [];
     assistantGreeted = false;
   }
@@ -286,6 +288,7 @@
       await loadStatus();
       updateMainLocation();
       openPageFromUrl();
+      prefetchSocial();
       toast('Selamat datang kembali.', 'success');
     } catch (error) {
       els.loginError.textContent = error.message;
@@ -2213,7 +2216,9 @@
   const SOCIAL_FALLBACK_ICON =
     '<path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11 4.9"/><path d="M14 11a5 5 0 0 0-7.1 0l-2.4 2.4a5 5 0 0 0 7.1 7.1l1.4-1.4"/>';
 
-  const socialCache = { at: 0, items: [] };
+  const SOCIAL_TTL_MS = 5 * 60 * 1000;
+  const socialCache = { at: 0, items: [], loaded: false };
+  let socialLoading = null;
 
   function socialUsername(url) {
     try {
@@ -2262,23 +2267,64 @@
 
   async function loadSocial(force = false) {
     const list = document.getElementById('socialList');
-    if (!force && socialCache.items.length && Date.now() - socialCache.at < SERVICE_TTL_MS) {
-      renderSocialLinks(socialCache.items);
+    const btn = document.getElementById('socialRefresh');
+    const fresh = socialCache.loaded && Date.now() - socialCache.at < SOCIAL_TTL_MS;
+
+    // Tampilkan data lama segera (stale-while-revalidate) agar halaman tidak berkedip.
+    if (socialCache.loaded) renderSocialLinks(socialCache.items);
+    if (!force && fresh) return;
+
+    // Hindari permintaan ganda saat tombol/menu ditekan berulang.
+    if (socialLoading) {
+      await socialLoading;
       return;
     }
-    if (list) list.replaceChildren(el('p', 'empty-state', 'Memuat akun...'));
-    try {
-      const data = await api('/api/social');
-      const items = Array.isArray(data.items) ? data.items : [];
-      socialCache.at = Date.now();
-      socialCache.items = items;
-      renderSocialLinks(items);
-    } catch (error) {
-      if (error.status === 401) {
-        showLogin();
-        return;
+
+    if (!socialCache.loaded && list) {
+      list.replaceChildren(el('p', 'empty-state', 'Memuat akun...'));
+    }
+    if (force && btn) {
+      btn.disabled = true;
+      btn.textContent = 'Memuat...';
+    }
+
+    socialLoading = (async () => {
+      try {
+        const data = await api('/api/social', { cache: force ? 'reload' : 'default' });
+        const items = Array.isArray(data.items) ? data.items : [];
+        socialCache.at = Date.now();
+        socialCache.items = items;
+        socialCache.loaded = true;
+        renderSocialLinks(items);
+      } catch (error) {
+        if (error.status === 401) {
+          showLogin();
+          return;
+        }
+        if (!socialCache.loaded && list) list.replaceChildren(el('p', 'empty-state', error.message));
       }
-      if (list) list.replaceChildren(el('p', 'empty-state', error.message));
+    })();
+
+    try {
+      await socialLoading;
+    } finally {
+      socialLoading = null;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Muat ulang';
+      }
+    }
+  }
+
+  // Muat daftar akun di latar belakang supaya menu Sosial Media terbuka instan.
+  function prefetchSocial() {
+    const run = () => {
+      if (!socialCache.loaded) loadSocial().catch(() => {});
+    };
+    if ('requestIdleCallback' in window) {
+      window.requestIdleCallback(run, { timeout: 2500 });
+    } else {
+      setTimeout(run, 500);
     }
   }
 
@@ -2598,6 +2644,7 @@
       await loadStatus();
       updateMainLocation();
       openPageFromUrl();
+      prefetchSocial();
       // baseline chat lastId so we don't count old messages as unread
       try {
         const data = await api('/api/chat');
