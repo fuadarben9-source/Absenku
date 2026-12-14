@@ -238,6 +238,99 @@ function generateOtp() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Login dengan Google                                                 */
+/* ------------------------------------------------------------------ */
+
+const GOOGLE_STATE_COOKIE = 'absensiku_gstate';
+const GOOGLE_STATE_TTL_S = 10 * 60;
+
+function googleConfig(env) {
+  const clientId = String(env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = String(env.GOOGLE_CLIENT_SECRET || '').trim();
+  const allowedDomain = String(env.GOOGLE_ALLOWED_DOMAIN || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '');
+  return { clientId, clientSecret, allowedDomain, enabled: Boolean(clientId && clientSecret) };
+}
+
+function googleRedirectUri(env, request) {
+  const configured = String(env.GOOGLE_REDIRECT_URI || '').trim();
+  return configured || new URL('/api/auth/google/callback', request.url).toString();
+}
+
+/** Ambil isi (payload) ID token Google tanpa memverifikasi tanda tangan. */
+function decodeGooglePayload(idToken) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * ID token diterima langsung dari endpoint token Google lewat HTTPS,
+ * jadi cukup validasi klaim pentingnya (bukan tanda tangan JWT).
+ */
+function verifyGooglePayload(payload, clientId) {
+  if (!payload || typeof payload !== 'object') return null;
+  const now = Math.floor(Date.now() / 1000);
+  const issuer = String(payload.iss || '');
+  if (issuer !== 'accounts.google.com' && issuer !== 'https://accounts.google.com') return null;
+  if (String(payload.aud || '') !== clientId) return null;
+  if (!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= now) return null;
+  if (payload.email_verified !== true && payload.email_verified !== 'true') return null;
+  const email = normalizeEmail(payload.email);
+  if (!email) return null;
+  const domain = String(payload.hd || email.split('@')[1] || '').toLowerCase();
+  return { email, domain };
+}
+
+async function exchangeGoogleCode(env, code, redirectUri) {
+  const config = googleConfig(env);
+  try {
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.error('Google menolak penukaran kode:', response.status, detail.slice(0, 200));
+      return null;
+    }
+    const data = await response.json();
+    return typeof data.id_token === 'string' ? data.id_token : null;
+  } catch (error) {
+    console.error('Gagal menghubungi Google:', error.message);
+    return null;
+  }
+}
+
+function googleStateCookie(request, value, maxAgeSeconds) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return `${GOOGLE_STATE_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(
+    maxAgeSeconds
+  )}${secure}`;
+}
+
+function googleLoginFail(c, message) {
+  c.header('Set-Cookie', googleStateCookie(c.req.raw, '', 0));
+  return c.redirect(`/?google_error=${encodeURIComponent(message)}`);
+}
+
+/* ------------------------------------------------------------------ */
 /* Sosial media                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -877,6 +970,85 @@ app.post('/api/auth/otp/verify', async (c) => {
   const sid = await createSession(c.env, { role: 'employee', employeeId: employee.id });
   c.header('Set-Cookie', sessionSetCookie(c.req.raw, sid, SESSION_TTL_MS / 1000));
   return c.json({ employee: publicEmployee(employee) });
+});
+
+/* Login karyawan dengan akun Google (email harus terdaftar di admin). */
+
+app.get('/api/auth/google/status', (c) => {
+  c.header('Cache-Control', 'no-store');
+  return c.json({ enabled: googleConfig(c.env).enabled });
+});
+
+app.get('/api/auth/google/start', (c) => {
+  const config = googleConfig(c.env);
+  if (!config.enabled) {
+    return googleLoginFail(c, 'Login Google belum diaktifkan. Hubungi admin kantor.');
+  }
+
+  const state = randomHex(16);
+  c.header('Set-Cookie', googleStateCookie(c.req.raw, state, GOOGLE_STATE_TTL_S));
+
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.searchParams.set('client_id', config.clientId);
+  url.searchParams.set('redirect_uri', googleRedirectUri(c.env, c.req.raw));
+  url.searchParams.set('response_type', 'code');
+  url.searchParams.set('scope', 'openid email profile');
+  url.searchParams.set('state', state);
+  url.searchParams.set('prompt', 'select_account');
+  return c.redirect(url.toString());
+});
+
+app.get('/api/auth/google/callback', async (c) => {
+  try {
+    const config = googleConfig(c.env);
+    if (!config.enabled) {
+      return googleLoginFail(c, 'Login Google belum diaktifkan. Hubungi admin kantor.');
+    }
+
+    const state = String(c.req.query('state') || '');
+    const cookieState = getCookie(c.req.raw, GOOGLE_STATE_COOKIE) || '';
+    if (!state || !cookieState || state !== cookieState) {
+      return googleLoginFail(c, 'Sesi login Google kedaluwarsa. Silakan coba lagi.');
+    }
+    if (c.req.query('error')) {
+      return googleLoginFail(c, 'Login Google dibatalkan.');
+    }
+
+    const code = String(c.req.query('code') || '');
+    if (!code) {
+      return googleLoginFail(c, 'Login Google gagal. Silakan coba lagi.');
+    }
+
+    const idToken = await exchangeGoogleCode(c.env, code, googleRedirectUri(c.env, c.req.raw));
+    const claims = verifyGooglePayload(decodeGooglePayload(idToken), config.clientId);
+    if (!claims) {
+      return googleLoginFail(c, 'Verifikasi akun Google gagal. Silakan coba lagi.');
+    }
+    if (config.allowedDomain && claims.domain !== config.allowedDomain) {
+      return googleLoginFail(c, 'Akun Google harus memakai domain kantor yang diizinkan.');
+    }
+
+    const employee = await first(
+      c.env,
+      "SELECT * FROM employees WHERE email = ? AND email <> ''",
+      claims.email
+    );
+    if (!employee) {
+      return googleLoginFail(c, 'Email Google belum terdaftar. Hubungi admin kantor.');
+    }
+    if (!employee.active) {
+      return googleLoginFail(c, 'Akun tidak aktif. Hubungi admin kantor.');
+    }
+
+    await endSession(c.env, c.req.raw);
+    const sid = await createSession(c.env, { role: 'employee', employeeId: employee.id });
+    c.header('Set-Cookie', sessionSetCookie(c.req.raw, sid, SESSION_TTL_MS / 1000));
+    c.header('Set-Cookie', googleStateCookie(c.req.raw, '', 0), { append: true });
+    return c.redirect('/');
+  } catch (error) {
+    console.error('Login Google gagal:', error.message);
+    return googleLoginFail(c, 'Login Google gagal. Silakan coba lagi.');
+  }
 });
 
 app.post('/api/logout', async (c) => {

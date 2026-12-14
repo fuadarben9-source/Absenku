@@ -16,7 +16,7 @@ Tersedia dua cara menjalankan:
 ## Fitur
 
 **Karyawan**
-- Masuk dengan NIP + PIN, atau **email kantor + kode OTP** (opsional, tanpa Zimbra).
+- Masuk dengan NIP + PIN, **email kantor + kode OTP**, atau **akun Google** (opsional, tanpa Zimbra).
 - Absen masuk & keluar otomatis (satu kali per hari).
 - Selfie langsung dari kamera (tersedia fallback unggah foto).
 - Deteksi GPS real-time, jarak ke kantor, dan validasi radius di server.
@@ -215,6 +215,58 @@ Tanpa konfigurasi, kode OTP hanya ditulis ke konsol server / log Worker (khusus 
 - Kode disimpan sebagai hash; password email tidak pernah disimpan.
 - Jika email gagal terkirim, karyawan tetap bisa masuk dengan NIP + PIN.
 
+## Login dengan Google (opsional)
+
+Karyawan bisa masuk lewat tombol **Masuk dengan Google** memakai akun Gmail/kantor Google mereka. Tidak perlu PIN atau kode OTP. NIP + PIN dan OTP email tetap tersedia sebagai cadangan. Selama Google belum dikonfigurasi, tombolnya otomatis disembunyikan.
+
+Alurnya: tombol → halaman Google → kembali ke AbsenKu → sesi karyawan dibuat. Email akun Google **harus sama** dengan **Email kantor** yang diisi admin.
+
+### 1. Buat OAuth Client (gratis)
+
+1. Buka [Google Cloud Console](https://console.cloud.google.com/) → buat project (atau pilih yang ada).
+2. **APIs & Services → OAuth consent screen**: pilih **External**, isi nama aplikasi dan email dukungan. Saat masih uji coba, tambahkan akun Google karyawan di **Test users**, atau klik **Publish app** agar semua akun bisa masuk.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
+   - **Application type:** `Web application`
+   - **Authorized redirect URIs** — tambahkan persis:
+     - `http://localhost:3000/api/auth/google/callback` (uji lokal)
+     - `https://absenku.absenku-fuad.workers.dev/api/auth/google/callback` (Worker)
+     - `https://domain-kantor-anda.com/api/auth/google/callback` (jika memakai domain sendiri)
+4. Salin **Client ID** dan **Client secret**.
+
+### 2. Set konfigurasi
+
+**Cloudflare Worker**
+
+```bash
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
+# opsional
+npx wrangler secret put GOOGLE_ALLOWED_DOMAIN   # mis. kantor.id
+npx wrangler deploy
+```
+
+**Node (`.env`)**
+
+```ini
+GOOGLE_CLIENT_ID=xxxx.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-xxxx
+# GOOGLE_REDIRECT_URI=https://domainanda.com/api/auth/google/callback
+# GOOGLE_ALLOWED_DOMAIN=kantor.id
+```
+
+`GOOGLE_REDIRECT_URI` hanya perlu diisi jika alamat callback tidak terdeteksi otomatis (mis. di balik reverse proxy). Nilainya harus sama persis dengan yang didaftarkan di Google.
+
+### 3. Isi email karyawan
+
+**Panel Admin → Karyawan → Edit** → isi **Email kantor** dengan alamat Google karyawan (mis. `budi@gmail.com`). Satu email hanya boleh dipakai satu karyawan.
+
+### Catatan
+
+- Tidak perlu Google Workspace; akun Gmail biasa bisa dipakai.
+- Server hanya memakai ID token Google sekali pakai untuk memverifikasi email; token tidak disimpan.
+- Jika `GOOGLE_ALLOWED_DOMAIN` diisi, hanya akun dari domain tersebut yang diterima.
+- Email yang belum terdaftar akan ditolak dengan pesan agar menghubungi admin.
+
 ## Langkah pertama (penting)
 
 1. Masuk ke **Panel Admin → Pengaturan**.
@@ -328,6 +380,9 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | `GET /api/auth/otp/status` | publik | Apakah login email OTP aktif. |
 | `POST /api/auth/otp/request` | publik | Kirim kode OTP ke email karyawan. |
 | `POST /api/auth/otp/verify` | publik | Verifikasi kode OTP & buat sesi karyawan. |
+| `GET /api/auth/google/status` | publik | Apakah login Google aktif. |
+| `GET /api/auth/google/start` | publik | Mulai login Google (redirect ke Google). |
+| `GET /api/auth/google/callback` | publik | Callback Google, verifikasi & buat sesi. |
 | `GET /api/status` | karyawan | Status hari ini, kantor, riwayat, ringkasan bulan. |
 | `POST /api/attendance` | karyawan | Kirim absensi (selfie + GPS). |
 | `GET/POST /api/leaves` | karyawan | Ajukan & lihat pengajuan cuti. |
@@ -374,6 +429,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 
 - **Segera ganti kata sandi default** (`superadmin123` / `admin123`) dan PIN karyawan sebelum dipakai sungguhan — apalagi jika URL-nya publik.
 - Login OTP: kode berlaku 10 menit, disimpan sebagai hash, dan dibatasi per email. Jangan bagikan kode OTP ke siapa pun; admin tidak perlu memintanya.
+- Login Google memakai OAuth resmi Google. Email akun Google harus cocok dengan email karyawan di panel admin.
 - Gunakan HTTPS di produksi; jangan mengekspos panel admin ke internet tanpa perlindungan tambahan (VPN/IP allowlist). Cloudflare Workers sudah HTTPS, tetapi panel admin tetap dapat diakses publik.
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
 - Verifikasi absensi hanya selfie + radius GPS; tidak ada barcode/QR. Foto karyawan tetap perlu diperiksa bila audit ketat.

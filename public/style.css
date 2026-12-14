@@ -491,6 +491,52 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
+.google-login {
+  margin-top: 4px;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: '';
+  flex: 1 1 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.btn-google {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: #fff;
+  color: #1f2937;
+  border: 1.5px solid #d8dee9;
+  font-weight: 700;
+}
+
+.btn-google:hover {
+  background: #f8fafc;
+  border-color: #c3ccda;
+}
+
+.btn-google svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+
 .field {
   display: block;
   margin-bottom: 15px;
@@ -2815,6 +2861,26 @@ html[data-theme="dark"] .login-switch-btn {
 html[data-theme="dark"] .login-switch-btn.is-active {
   background: #223550;
   color: #c7d2fe;
+}
+
+html[data-theme="dark"] .login-divider {
+  color: #64748b;
+}
+
+html[data-theme="dark"] .login-divider::before,
+html[data-theme="dark"] .login-divider::after {
+  background: #22304a;
+}
+
+html[data-theme="dark"] .btn-google {
+  background: #16243a;
+  color: #e2e8f0;
+  border-color: #2a3c56;
+}
+
+html[data-theme="dark"] .btn-google:hover {
+  background: #1c2c45;
+  border-color: #355070;
 }
 
 html[data-theme="dark"] .app-menu {

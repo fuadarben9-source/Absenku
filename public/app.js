@@ -39,6 +39,7 @@
     otpVerify: $('#otpVerify'),
     otpHint: $('#otpHint'),
     otpError: $('#otpError'),
+    googleLogin: $('#googleLogin'),
     toast: $('#toast'),
     userName: $('#userName'),
     userNip: $('#userNip'),
@@ -380,11 +381,27 @@
   });
 
   async function loadAuthModes() {
+    const [otpResult, googleResult] = await Promise.allSettled([
+      api('/api/auth/otp/status', { cache: 'no-store' }),
+      api('/api/auth/google/status', { cache: 'no-store' }),
+    ]);
+    const otpEnabled = otpResult.status === 'fulfilled' && Boolean(otpResult.value?.enabled);
+    const googleEnabled = googleResult.status === 'fulfilled' && Boolean(googleResult.value?.enabled);
+    els.loginEmailTab.classList.toggle('hidden', !otpEnabled);
+    els.googleLogin.classList.toggle('hidden', !googleEnabled);
+  }
+
+  function showGoogleErrorFromUrl() {
     try {
-      const data = await api('/api/auth/otp/status', { cache: 'no-store' });
-      els.loginEmailTab.classList.toggle('hidden', !data.enabled);
+      const url = new URL(window.location.href);
+      const message = url.searchParams.get('google_error');
+      if (!message) return;
+      els.loginError.textContent = message;
+      els.loginError.classList.remove('hidden');
+      url.searchParams.delete('google_error');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
     } catch {
-      els.loginEmailTab.classList.add('hidden');
+      /* abaikan URL yang tidak valid */
     }
   }
 
@@ -2800,5 +2817,6 @@
   }
 
   init();
+  showGoogleErrorFromUrl();
   loadAuthModes();
 })();
