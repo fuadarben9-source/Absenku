@@ -4,10 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#4338ca">
+  <meta name="color-scheme" content="light dark">
   <title>Panel Admin — AbsenKu</title>
   <meta name="robots" content="noindex">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
 </head>
 <body>
 
@@ -61,6 +63,10 @@
     <div class="admin-user">
       <span class="badge badge-neutral" id="adminIdentity">Admin</span>
       <span class="badge badge-warn hidden" id="defaultPasswordBadge">Sandi default</span>
+      <button id="adminThemeToggle" class="icon-btn" type="button" data-theme-toggle aria-label="Aktifkan tema gelap" title="Aktifkan tema gelap" aria-pressed="false">
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M4.6 4.6l1.6 1.6M17.8 17.8l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.6 19.4l1.6-1.6M17.8 6.2l1.6-1.6"/></svg>
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z"/></svg>
+      </button>
       <button id="adminLogout" class="icon-btn" title="Keluar" aria-label="Keluar">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg>
       </button>
@@ -576,5 +582,6 @@
 </div>
 
 <script src="/admin.js"></script>
+<script src="/register-sw.js"></script>
 </body>
 </html>

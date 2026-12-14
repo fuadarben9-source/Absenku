@@ -1,26 +1,66 @@
 {
+  "id": "/",
   "name": "AbsenKu — Absensi Selfie & GPS",
   "short_name": "AbsenKu",
-  "description": "Absensi karyawan dengan selfie dan verifikasi lokasi GPS.",
+  "description": "Absensi karyawan dengan selfie, verifikasi lokasi GPS, cuti, slip gaji, dan info harian.",
   "lang": "id",
+  "dir": "ltr",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "portrait",
   "background_color": "#f6f7fb",
   "theme_color": "#4338ca",
+  "categories": ["business", "productivity"],
+  "prefer_related_applications": false,
+  "shortcuts": [
+    {
+      "name": "Absensi",
+      "short_name": "Absensi",
+      "description": "Buka halaman absen masuk/keluar.",
+      "url": "/?menu=attendance",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Cuti & Izin",
+      "short_name": "Cuti",
+      "description": "Ajukan atau pantau cuti.",
+      "url": "/?menu=leave",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Slip Gaji",
+      "short_name": "Slip Gaji",
+      "description": "Lihat dan cetak slip gaji.",
+      "url": "/?menu=payslip",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "maskable"
+      "purpose": "any"
     }
   ]
 }

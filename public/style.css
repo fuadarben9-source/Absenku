@@ -467,7 +467,27 @@ a {
   transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
+.field textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 12.5px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+}
+
 .field input:focus {
+  border-color: var(--primary);
+  background: #fff;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.12);
+}
+
+.field textarea:focus {
   border-color: var(--primary);
   background: #fff;
   box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.12);
@@ -2669,3 +2689,691 @@ select:focus {
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================
+   Tema gelap
+   Dikendalikan oleh /theme.js melalui atribut data-theme.
+   ============================================================ */
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0b1220;
+  --ink: #e6edf7;
+  --ink-soft: #c7d2e1;
+  --muted: #93a3b8;
+  --line: #26344a;
+  --line-soft: #1d2a3d;
+  --primary: #8b93ff;
+  --primary-dark: #7480ff;
+  --violet: #a78bfa;
+  --success: #34d399;
+  --danger: #fb7185;
+  --warn: #fbbf24;
+  --shadow-sm: 0 10px 24px -18px rgba(0, 0, 0, 0.85);
+  --shadow: 0 20px 44px -30px rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme="dark"] body {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.icon-btn .theme-icon-moon { display: none; }
+.icon-btn .theme-icon-sun { display: block; }
+html[data-theme="dark"] .icon-btn .theme-icon-moon { display: block; }
+html[data-theme="dark"] .icon-btn .theme-icon-sun { display: none; }
+
+/* Latar halaman masuk */
+html[data-theme="dark"] .login-screen,
+html[data-theme="dark"] .admin-login {
+  background:
+    radial-gradient(900px 600px at 12% -10%, rgba(99, 102, 241, 0.28), transparent 62%),
+    radial-gradient(700px 500px at 100% 110%, rgba(14, 165, 233, 0.18), transparent 60%),
+    #070d18;
+}
+
+/* Permukaan utama */
+html[data-theme="dark"] .login-card,
+html[data-theme="dark"] .admin-login-card,
+html[data-theme="dark"] .card,
+html[data-theme="dark"] .modal-card,
+html[data-theme="dark"] .user-chip,
+html[data-theme="dark"] .chat-panel {
+  background: #111c2e;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .login-panel {
+  background: #111c2e;
+}
+
+html[data-theme="dark"] .app-menu {
+  background: rgba(17, 28, 46, 0.82);
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .app-menu-item {
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .app-menu-item:hover {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .admin-user .icon-btn,
+html[data-theme="dark"] .user-chip .icon-btn {
+  background: transparent;
+}
+
+html[data-theme="dark"] .admin-topbar {
+  color: var(--ink);
+}
+
+/* Tombol */
+html[data-theme="dark"] .btn-secondary {
+  background: rgba(99, 102, 241, 0.18);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.35);
+}
+
+html[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.28);
+}
+
+html[data-theme="dark"] .btn-ghost {
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .btn-ghost:hover:not(:disabled) {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+html[data-theme="dark"] .icon-btn {
+  background: #1b2a40;
+  color: #b9c6d8;
+}
+
+html[data-theme="dark"] .icon-btn:hover {
+  background: #243652;
+  color: #fff;
+}
+
+html[data-theme="dark"] .icon-chip {
+  background: rgba(99, 102, 241, 0.18);
+  color: #a5b4fc;
+}
+
+html[data-theme="dark"] .icon-chip.sm {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+/* Lencana */
+html[data-theme="dark"] .badge-neutral,
+html[data-theme="dark"] .badge-sm.neutral {
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+html[data-theme="dark"] .badge-success,
+html[data-theme="dark"] .badge-sm.success {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+html[data-theme="dark"] .badge-warn,
+html[data-theme="dark"] .badge-sm.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+html[data-theme="dark"] .badge-danger,
+html[data-theme="dark"] .badge-sm.danger {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.32);
+}
+
+/* Formulir */
+html[data-theme="dark"] .field input,
+html[data-theme="dark"] .field textarea,
+html[data-theme="dark"] select,
+html[data-theme="dark"] .filters input,
+html[data-theme="dark"] .month-input,
+html[data-theme="dark"] .chat-form input[type="text"],
+html[data-theme="dark"] .assistant-form input {
+  background: #0d1728;
+  border-color: #2a3a52;
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .field input:focus,
+html[data-theme="dark"] .field textarea:focus,
+html[data-theme="dark"] select:focus,
+html[data-theme="dark"] .filters input:focus,
+html[data-theme="dark"] .chat-form input[type="text"]:focus,
+html[data-theme="dark"] .assistant-form input:focus {
+  background: #0d1728;
+  border-color: var(--primary);
+}
+
+html[data-theme="dark"] .demo-box {
+  background: #0d1728;
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .demo-box code {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .pw-toggle:hover {
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .form-error {
+  background: rgba(244, 63, 94, 0.12);
+  border-color: rgba(244, 63, 94, 0.35);
+  color: #fda4af;
+}
+
+/* Kartu dan daftar */
+html[data-theme="dark"] .mini-stat,
+html[data-theme="dark"] .loc-card,
+html[data-theme="dark"] .stat-card,
+html[data-theme="dark"] .pstat,
+html[data-theme="dark"] .history-row,
+html[data-theme="dark"] .steps,
+html[data-theme="dark"] .page-list .request-item,
+html[data-theme="dark"] .payslip-list .payslip-item,
+html[data-theme="dark"] .food-price-item,
+html[data-theme="dark"] .weather-meta-item,
+html[data-theme="dark"] .analysis-box,
+html[data-theme="dark"] .assistant-messages,
+html[data-theme="dark"] .assistant-link,
+html[data-theme="dark"] .food-detail-scroll {
+  background: #0f1a2b;
+  border-color: var(--line-soft);
+}
+
+html[data-theme="dark"] .payslip-list .payslip-item {
+  background: linear-gradient(180deg, #101d30 0%, #0d1728 100%);
+}
+
+html[data-theme="dark"] .request-item,
+html[data-theme="dark"] .request-form {
+  background: #0f1a2b;
+  border-color: var(--line-soft);
+}
+
+html[data-theme="dark"] .request-note {
+  background: #16243a;
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .step.is-active {
+  background: #1b2a40;
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .step span {
+  background: #243652;
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .progress {
+  background: #1e2c42;
+}
+
+html[data-theme="dark"] .history-day span,
+html[data-theme="dark"] .history-cell .lbl,
+html[data-theme="dark"] .emp-cell span,
+html[data-theme="dark"] .food-detail-hint,
+html[data-theme="dark"] .assistant-disclaimer,
+html[data-theme="dark"] .pstat-label {
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .pstat-value {
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .history-cell .empty,
+html[data-theme="dark"] .time-empty,
+html[data-theme="dark"] .page-list .request-head strong,
+html[data-theme="dark"] .page-title,
+html[data-theme="dark"] .page-clock,
+html[data-theme="dark"] .expense-cat,
+html[data-theme="dark"] .market-name,
+html[data-theme="dark"] .market-price,
+html[data-theme="dark"] .food-price-name,
+html[data-theme="dark"] .food-price-value,
+html[data-theme="dark"] .food-detail-name,
+html[data-theme="dark"] .food-detail-price,
+html[data-theme="dark"] .assistant-fact-value,
+html[data-theme="dark"] .payroll-details dd {
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .history-cell .empty,
+html[data-theme="dark"] .time-empty {
+  color: #5b6b82;
+}
+
+html[data-theme="dark"] .page-subtitle,
+html[data-theme="dark"] .page-date-sub,
+html[data-theme="dark"] .page-list .request-meta,
+html[data-theme="dark"] .page-list .request-note,
+html[data-theme="dark"] .page-list .request-reason,
+html[data-theme="dark"] .assistant-fact-label,
+html[data-theme="dark"] .payroll-details dt {
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .market-row,
+html[data-theme="dark"] .expense-item,
+html[data-theme="dark"] .food-detail-row,
+html[data-theme="dark"] .assistant-fact,
+html[data-theme="dark"] .food-detail-group + .food-detail-group {
+  border-color: var(--line-soft);
+}
+
+/* Tabel admin */
+html[data-theme="dark"] table.data th {
+  background: #0f1a2b;
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] table.data td {
+  border-color: var(--line-soft);
+}
+
+html[data-theme="dark"] table.data tbody tr:hover {
+  background: #142338;
+}
+
+html[data-theme="dark"] .time-main {
+  color: var(--ink);
+}
+
+/* Panel admin */
+html[data-theme="dark"] .admin-tabs {
+  background: #16243a;
+}
+
+html[data-theme="dark"] .admin-tabs button {
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .admin-tabs button.is-active {
+  background: #223550;
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .security-banner {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(245, 158, 11, 0.08));
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+html[data-theme="dark"] .security-banner-text strong {
+  color: #fcd34d;
+}
+
+html[data-theme="dark"] .security-banner-text span {
+  color: #fde68a;
+}
+
+/* Asisten & analisis */
+html[data-theme="dark"] .assistant-msg.is-bot .assistant-bubble {
+  background: #16243a;
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .assistant-chip {
+  background: #16243a;
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .assistant-chip:hover,
+html[data-theme="dark"] .assistant-link:hover {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .analysis-summary,
+html[data-theme="dark"] .analysis-list {
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .food-detail-group-head {
+  background: #0f1a2b;
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .food-detail-count {
+  background: #1b2a40;
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .food-detail-scroll::-webkit-scrollbar-thumb {
+  background: #2a3a52;
+}
+
+/* Chat */
+html[data-theme="dark"] .chat-messages {
+  background: linear-gradient(180deg, #0c1626 0%, #0a1320 100%);
+}
+
+html[data-theme="dark"] .chat-bubble {
+  background: #16243a;
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+html[data-theme="dark"] .chat-meta strong {
+  color: var(--ink-soft);
+}
+
+html[data-theme="dark"] .chat-form {
+  background: #111c2e;
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .chat-attach-btn {
+  background: #16243a;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .chat-attach-btn:hover {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: rgba(129, 140, 248, 0.45);
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .chat-image-preview {
+  background: #111c2e;
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .chat-image-preview .icon-btn {
+  background: #16243a;
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+html[data-theme="dark"] .chat-image {
+  background: #1b2a40;
+}
+
+html[data-theme="dark"] .chat-fab {
+  box-shadow: 0 14px 30px -12px rgba(79, 70, 229, 0.6);
+}
+
+/* Kartu hero tetap berwarna; pastikan teks terbaca */
+html[data-theme="dark"] .hero,
+html[data-theme="dark"] .page-hero {
+  color: inherit;
+}
+
+html[data-theme="dark"] .page-hero {
+  background: transparent;
+}
+
+/* Permukaan kecil lain */
+html[data-theme="dark"] .expense-del {
+  background: #16243a;
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+html[data-theme="dark"] .expense-del:hover {
+  background: rgba(244, 63, 94, 0.16);
+}
+
+html[data-theme="dark"] .history-thumbs img,
+html[data-theme="dark"] .photo-thumb,
+html[data-theme="dark"] .chat-image-preview img {
+  border-color: var(--line);
+}
+
+html[data-theme="dark"] .app-footer {
+  color: #6b7c94;
+}
+
+html[data-theme="dark"] .toast {
+  background: #1b2a40;
+  color: var(--ink);
+  box-shadow: 0 22px 44px -20px rgba(0, 0, 0, 0.9);
+}
+
+html[data-theme="dark"] .toast.success {
+  background: #065f46;
+  color: #d1fae5;
+}
+
+html[data-theme="dark"] .toast.error {
+  background: #9f1239;
+  color: #ffe4e6;
+}
+
+html[data-theme="dark"] .modal {
+  background: rgba(2, 6, 12, 0.72);
+}
+
+/* Peralihan halus saat tema diganti */
+@media (prefers-reduced-motion: no-preference) {
+  body,
+  .card,
+  .login-card,
+  .admin-login-card,
+  .modal-card,
+  .topbar,
+  .app-menu,
+  .chat-panel,
+  .chat-panel-head {
+    transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+  }
+}
+
+/* Halaman offline (sw.js) */
+.offline-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.offline-card {
+  width: min(470px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 30px;
+}
+
+.offline-card h1 {
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.offline-card p {
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.offline-tips {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.offline-card .btn {
+  margin-top: 4px;
+}
+
+/* Aksi slip gaji */
+.payslip-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+/* Slip gaji versi cetak */
+.print-area {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+
+  body {
+    background: #fff !important;
+    color: #0f172a !important;
+  }
+
+  body > *:not(#printArea) {
+    display: none !important;
+  }
+
+  #printArea {
+    display: block !important;
+  }
+
+  .print-slip {
+    max-width: 720px;
+    margin: 0 auto;
+    color: #0f172a;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  }
+
+  .print-brand {
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    padding-bottom: 12px;
+    border-bottom: 2px solid #0f172a;
+  }
+
+  .print-doc-title {
+    margin-top: 18px;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #4338ca;
+  }
+
+  .print-meta {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 18px;
+    margin: 18px 0;
+    font-size: 12.5px;
+  }
+
+  .print-meta dt {
+    color: #475569;
+  }
+
+  .print-meta dd {
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .print-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+
+  .print-table th,
+  .print-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid #cbd5e1;
+    text-align: left;
+  }
+
+  .print-table th {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #475569;
+    background: #f1f5f9;
+  }
+
+  .print-table .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .print-table .is-deduction td {
+    color: #be123c;
+  }
+
+  .print-net {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1.5px solid #0f172a;
+    border-radius: 10px;
+    font-size: 14px;
+  }
+
+  .print-net strong {
+    font-size: 18px;
+  }
+
+  .print-note {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f8fafc;
+    font-size: 12px;
+    line-height: 1.6;
+    color: #334155;
+  }
+
+  .print-sign {
+    display: grid;
+    gap: 2px;
+    margin-top: 44px;
+    margin-left: auto;
+    width: 220px;
+    text-align: center;
+    font-size: 12px;
+    color: #475569;
+  }
+
+  .print-sign strong {
+    margin-top: 40px;
+    padding-top: 6px;
+    border-top: 1px solid #64748b;
+    color: #0f172a;
+  }
+}
+
+
+

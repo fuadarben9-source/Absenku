@@ -283,6 +283,7 @@
       startClock();
       await loadStatus();
       updateMainLocation();
+      openPageFromUrl();
       toast('Selamat datang kembali.', 'success');
     } catch (error) {
       els.loginError.textContent = error.message;
@@ -1057,7 +1058,7 @@
     actions.append(el('span'), submit);
     form.append(error, actions);
 
-        form.addEventListener('submit', async (event) => {
+    form.addEventListener('submit', async (event) => {
       event.preventDefault();
       error.classList.add('hidden');
       const data = Object.fromEntries(new FormData(form).entries());
@@ -1151,10 +1152,91 @@
       }
       card.append(details);
       if (item.note) card.append(el('p', 'request-note', item.note));
+
+      const actions = el('div', 'payslip-actions');
+      const printBtn = el('button', 'btn btn-ghost btn-sm', 'Cetak slip');
+      printBtn.type = 'button';
+      printBtn.addEventListener('click', () => printPayslip(item));
+      actions.append(printBtn);
+      card.append(actions);
+
       wrap.append(card);
     }
 
     return wrap;
+  }
+
+  /* Slip gaji versi cetak: isi #printArea lalu panggil dialog cetak browser. */
+  function printPayslip(item) {
+    const area = document.getElementById('printArea');
+    if (!area) return;
+    const company = state.office?.name || 'AbsenKu';
+    const employee = state.employee || {};
+
+    const sheet = el('div', 'print-slip');
+    sheet.append(el('h1', 'print-brand', company));
+    sheet.append(el('p', 'print-doc-title', 'SLIP GAJI'));
+
+    const meta = el('dl', 'print-meta');
+    const metaRows = [
+      ['Nama karyawan', employee.name || '-'],
+      ['NIP', employee.nip || '-'],
+      ['Periode', formatPeriod(item.period)],
+      ['Dicetak', new Date().toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })],
+    ];
+    for (const [label, value] of metaRows) {
+      meta.append(el('dt', null, label));
+      meta.append(el('dd', null, String(value)));
+    }
+    sheet.append(meta);
+
+    const table = el('table', 'print-table');
+    const thead = el('thead');
+    const headRow = el('tr');
+    headRow.append(el('th', null, 'Komponen'));
+    headRow.append(el('th', 'num', 'Jumlah'));
+    thead.append(headRow);
+    const tbody = el('tbody');
+    const earnings = [
+      ['Gaji pokok', item.base_salary],
+      ['Tunjangan', item.allowances],
+      ['Upah lembur', item.overtime_pay],
+    ];
+    const deductions = [['Potongan', item.deductions]];
+    for (const [label, value] of earnings) {
+      const row = el('tr');
+      row.append(el('td', null, label));
+      row.append(el('td', 'num', formatRupiah(value)));
+      tbody.append(row);
+    }
+    for (const [label, value] of deductions) {
+      const row = el('tr', 'is-deduction');
+      row.append(el('td', null, label));
+      row.append(el('td', 'num', formatRupiah(value)));
+      tbody.append(row);
+    }
+    table.append(thead, tbody);
+    sheet.append(table);
+
+    const net = el('div', 'print-net');
+    net.append(el('span', null, 'Gaji bersih'));
+    net.append(el('strong', null, formatRupiah(item.net_salary)));
+    sheet.append(net);
+
+    if (item.note) sheet.append(el('p', 'print-note', item.note));
+
+    const sign = el('div', 'print-sign');
+    sign.append(el('span', null, 'Diterbitkan oleh admin'));
+    sign.append(el('strong', null, company));
+    sheet.append(sign);
+
+    area.replaceChildren(sheet);
+    const cleanup = () => {
+      area.replaceChildren();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
   }
 
   /* ------------------------------ Chat internal (floating + media + call) ----------------------------- */
@@ -1231,11 +1313,11 @@
   function callLogText(m) {
     const mine = m.sender_role === 'employee';
     const mode = (safeJson(m.attachment)?.mode === 'video') ? 'Video call' : 'Panggilan suara';
-    if (m.kind === 'call_offer') return mine ? `?? ${mode} dimulai` : `?? ${mode} masuk`;
-    if (m.kind === 'call_answer') return '? Panggilan tersambung';
-    if (m.kind === 'call_reject') return '? Panggilan ditolak';
-    if (m.kind === 'call_end') return '?? Panggilan berakhir';
-    return '?? Panggilan';
+    if (m.kind === 'call_offer') return mine ? `📹 ${mode} dimulai` : `📞 ${mode} masuk`;
+    if (m.kind === 'call_answer') return '✅ Panggilan tersambung';
+    if (m.kind === 'call_reject') return '❌ Panggilan ditolak';
+    if (m.kind === 'call_end') return '📴 Panggilan berakhir';
+    return '📞 Panggilan';
   }
 
   function safeJson(v) { try { return JSON.parse(v || ''); } catch { return null; } }
@@ -2041,10 +2123,24 @@
     appPages.forEach((page) => page.classList.toggle('hidden', page.dataset.page !== name));
     setActiveMenu(name);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    // Simpan halaman aktif di URL agar bisa dimuat ulang/dibagikan.
+    try {
+      const url = new URL(window.location.href);
+      if (name === 'attendance') url.searchParams.delete('menu');
+      else url.searchParams.set('menu', name);
+      if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+    } catch { /* abaikan */ }
     if (name === 'news') loadNews();
     else if (name === 'assistant') openAssistant();
     else if (name === 'expense') { const d = document.getElementById('expenseDay'); if (d && !d.value) d.value = serverToday(); loadExpenses(); }
     else if (name !== 'attendance') loadServicePage(name);
+  }
+
+  function openPageFromUrl() {
+    const valid = ['attendance', 'leave', 'overtime', 'trip', 'payslip', 'news', 'expense', 'assistant'];
+    const params = new URLSearchParams(window.location.search);
+    const name = params.get('menu') || (window.location.hash || '').replace('#', '');
+    if (name && valid.includes(name) && name !== 'attendance') showPage(name);
   }
 
   menuButtons.forEach((btn) => {
@@ -2425,6 +2521,7 @@
       startClock();
       await loadStatus();
       updateMainLocation();
+      openPageFromUrl();
       // baseline chat lastId so we don't count old messages as unread
       try {
         const data = await api('/api/chat');

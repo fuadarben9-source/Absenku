@@ -25,6 +25,8 @@ Tersedia dua cara menjalankan:
 - Slip gaji, catatan pengeluaran pribadi, dan chat internal dengan admin.
 - **Berita & info pasar:** harga bahan pokok (beras, cabai, dll.) sesuai GPS kota/kabupaten, cuaca, harga emas, dan saham.
 - **Asisten AbsenKu:** pusat bantuan yang menjawab pertanyaan seputar absensi, cuti, slip gaji, dan fitur lain langsung di aplikasi.
+- **Mode gelap** yang mengikuti tema perangkat dan bisa diganti manual dari bilah atas.
+- **PWA/offline:** bisa dipasang ke layar utama; shell aplikasi tersimpan sehingga tetap terbuka saat koneksi terputus.
 - Tampilan responsif untuk HP maupun desktop.
 
 **Admin**
@@ -43,6 +45,7 @@ Tersedia dua cara menjalankan:
 - Foto hanya bisa diakses oleh sesi yang login (karyawan hanya foto miliknya).
 - Validasi jarak, ukuran/format foto, dan validasi input dilakukan di server.
 - CSP, cookie `HttpOnly` + `SameSite=Lax`, pembatasan percobaan login.
+- Service worker hanya menyimpan aset statis; respons `/api` dan foto `/uploads` tidak pernah di-cache di perangkat.
 
 ## Kebutuhan
 
@@ -256,7 +259,12 @@ public/index.html    Halaman karyawan
 public/app.js        Alur login, selfie, GPS, submit
 public/admin.html    Panel admin
 public/admin.js      Rekap, karyawan, pengaturan
-public/style.css     Desain responsif (karyawan & admin)
+public/style.css     Desain responsif (karyawan & admin), termasuk tema gelap
+public/theme.js      Pengelola tema terang/gelap (tersimpan di localStorage)
+public/sw.js         Service worker: cache aset & halaman offline
+public/register-sw.js  Pendaftaran service worker (ramah CSP)
+public/offline.html  Halaman saat perangkat offline
+public/icon-*.png    Ikon PWA 192/512 px
 data/absensi.db      Database Node (dibuat otomatis)
 uploads/             Foto selfie Node (dibuat otomatis)
 ```
@@ -268,12 +276,25 @@ uploads/             Foto selfie Node (dibuat otomatis)
 | `POST /api/login` | publik | Login karyawan (NIP + PIN). |
 | `GET /api/status` | karyawan | Status hari ini, kantor, riwayat, ringkasan bulan. |
 | `POST /api/attendance` | karyawan | Kirim absensi (selfie + GPS). |
+| `GET/POST /api/leaves` | karyawan | Ajukan & lihat pengajuan cuti. |
+| `GET/POST /api/overtime` | karyawan | Ajukan & lihat pengajuan lembur. |
+| `GET/POST /api/trips` | karyawan | Ajukan & lihat dinas luar. |
+| `GET /api/payslips` | karyawan | Slip gaji milik sendiri. |
+| `GET/POST/DELETE /api/expenses` | karyawan | Catatan pengeluaran pribadi. |
+| `GET /api/news`, `/api/food-prices` | karyawan | Berita, cuaca, harga pasar & bahan pokok. |
+| `GET/POST /api/chat` | karyawan/admin | Chat internal dua arah. |
 | `POST /api/admin/login` | publik | Login admin/superadmin (nama pengguna + kata sandi). |
 | `GET /api/admin/attendance` | admin | Rekap per rentang tanggal + statistik. |
 | `GET /api/admin/export` | admin | Unduh CSV. |
 | `POST /api/admin/change-password` | admin | Ganti kata sandi akun sendiri. |
 | `GET /api/admin/sheets/status` | admin | Status koneksi Google Sheets. |
+| `GET/PUT /api/admin/sheets/settings` | admin | Lihat & atur URL/token webhook Sheets. |
+| `POST /api/admin/sheets/test` | admin | Uji koneksi webhook Sheets. |
 | `POST /api/admin/sync-sheets` | admin | Kirim rekap rentang tanggal ke Google Sheets. |
+| `GET/PUT /api/admin/leaves/:id` | admin | Tinjau pengajuan cuti. |
+| `GET/PUT /api/admin/overtime/:id` | admin | Tinjau pengajuan lembur. |
+| `GET/PUT /api/admin/trips/:id` | admin | Tinjau pengajuan dinas luar. |
+| `GET/POST/PUT/DELETE /api/admin/payslips` | admin | Kelola slip gaji. |
 | `GET/POST/PUT/DELETE /api/admin/employees` | admin | Kelola karyawan. |
 | `GET/POST/PUT/DELETE /api/admin/users` | superadmin | Kelola akun admin. |
 | `GET/PUT /api/admin/office` | admin | Pengaturan kantor. |
@@ -302,7 +323,7 @@ Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat s
 - Absensi memakai satu kantor (record kantor pertama). Multi-cabang/multi-shift belum termasuk.
 - Verifikasi absensi hanya selfie + radius GPS; tidak ada barcode/QR. Foto karyawan tetap perlu diperiksa bila audit ketat.
 - GPS dapat dimanipulasi pada perangkat yang di-root/jailbreak. Untuk kebutuhan audit tinggi, tambahkan verifikasi perangkat/attestation.
-- Belum ada modul cuti, lembur, shift, atau integrasi penggajian.
+- Modul cuti, lembur, dinas luar, dan slip gaji sudah tersedia; integrasi penggajian otomatis (payroll) dan penjadwalan shift belum termasuk.
 - Login dibatasi per IP (maksimal 10 percobaan per 10 menit); untuk produksi besar gunakan penyimpanan rate-limit terpusat.
 
 ## Troubleshooting

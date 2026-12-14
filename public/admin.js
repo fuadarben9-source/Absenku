@@ -1030,11 +1030,11 @@
   function aCallLog(m){
     const mine = m.sender_role==='admin';
     const mode = (aJson(m.attachment)?.mode==='video') ? 'Video call' : 'Panggilan suara';
-    if (m.kind==='call_offer') return mine?`?? ${mode} dimulai`:`?? ${mode} masuk`;
-    if (m.kind==='call_answer') return '? Panggilan tersambung';
-    if (m.kind==='call_reject') return '? Panggilan ditolak';
-    if (m.kind==='call_end') return '?? Panggilan berakhir';
-    return '?? Panggilan';
+    if (m.kind==='call_offer') return mine?`📹 ${mode} dimulai`:`📞 ${mode} masuk`;
+    if (m.kind==='call_answer') return '✅ Panggilan tersambung';
+    if (m.kind==='call_reject') return '❌ Panggilan ditolak';
+    if (m.kind==='call_end') return '📴 Panggilan berakhir';
+    return '📞 Panggilan';
   }
 
   function aHandleItems(items, {initial=false}={}){

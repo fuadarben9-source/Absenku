@@ -34,6 +34,10 @@ var HEADERS = [
   'Jarak keluar (m)',
   'Akurasi masuk (m)',
   'Akurasi keluar (m)',
+  'Latitude masuk',
+  'Longitude masuk',
+  'Latitude keluar',
+  'Longitude keluar',
   'Foto masuk',
   'Foto keluar',
   'Diperbarui',
@@ -127,9 +131,7 @@ function getSpreadsheet_() {
 }
 
 function ensureHeader_(sheet) {
-  if (sheet.getLastRow() === 0) {
-    sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
-  }
+  sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]);
   var headerRange = sheet.getRange(1, 1, 1, HEADERS.length);
   headerRange.setFontWeight('bold');
   headerRange.setBackground('#4338ca');
