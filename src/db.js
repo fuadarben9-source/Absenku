@@ -174,6 +174,17 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at);
   CREATE INDEX IF NOT EXISTS idx_sessions_employee ON sessions (employee_id);
   CREATE INDEX IF NOT EXISTS idx_sessions_admin ON sessions (admin_id);
+
+  CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    actor_role TEXT,
+    actor_id INTEGER,
+    event TEXT NOT NULL,
+    ip TEXT,
+    detail TEXT NOT NULL DEFAULT '{}'
+  );
+  CREATE INDEX IF NOT EXISTS idx_audit_logs_ts ON audit_logs (ts DESC, id DESC);
 `);
 
   // Migrasi kolom: cek dulu supaya error serius (DB terkunci/corrupt) tidak tertelan.

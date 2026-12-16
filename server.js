@@ -1931,6 +1931,7 @@ app.put('/api/admin/sheets/settings', requireAdmin, (req, res, next) => {
     }
 
     const config = sheetsConfig();
+    audit(req, 'admin.sheets.settings.updated', { adminId: req.admin?.id, configured: Boolean(config.url), source: config.source, tokenSet: config.hasSavedToken });
     res.json({
       ok: true,
       message: 'Pengaturan Google Sheets disimpan.',
@@ -1954,6 +1955,7 @@ app.post('/api/admin/sheets/test', requireAdmin, async (req, res, next) => {
       test: true,
       rows: [],
     });
+    audit(req, 'admin.sheets.test', { adminId: req.admin?.id, ok: true });
     res.json({ ok: true, message: 'Koneksi ke Google Sheets berhasil.', result });
   } catch (err) {
     next(err);
@@ -1980,6 +1982,7 @@ app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
       });
     }
     const result = await postToSheets(url, token, payload);
+    audit(req, 'admin.sheets.sync', { adminId: req.admin?.id, from, to, rows: payload.rows.length });
     return res.json({
       ok: true,
       synced: payload.rows.length,
@@ -2024,6 +2027,7 @@ app.put('/api/admin/leaves/:id', requireAdmin, (req, res, next) => {
        SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
        WHERE id = ?`
     ).run(status, note, req.admin.username, id);
+    audit(req, 'admin.leave.reviewed', { adminId: req.admin?.id, requestId: id, status });
     res.json({ ok: true, message: 'Status cuti diperbarui.' });
   } catch (err) {
     next(err);
@@ -2063,6 +2067,7 @@ app.put('/api/admin/overtime/:id', requireAdmin, (req, res, next) => {
        SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = datetime('now')
        WHERE id = ?`
     ).run(status, note, req.admin.username, id);
+    audit(req, 'admin.overtime.reviewed', { adminId: req.admin?.id, requestId: id, status });
     res.json({ ok: true, message: 'Status lembur diperbarui.' });
   } catch (err) {
     next(err);
@@ -2082,6 +2087,7 @@ app.put('/api/admin/social', requireAdmin, (req, res, next) => {
       if (value) setSetting(socialSettingKey(platform.key), value);
       else db.prepare('DELETE FROM settings WHERE key = ?').run(socialSettingKey(platform.key));
     }
+    audit(req, 'admin.social.updated', { adminId: req.admin?.id });
     res.json({ ok: true, message: 'Akun sosial media disimpan.', items: socialLinks(false) });
   } catch (err) {
     next(err);
@@ -2145,6 +2151,7 @@ app.post('/api/admin/payslips', requireAdmin, (req, res, next) => {
         data.published
       );
     const item = db.prepare('SELECT * FROM payslips WHERE id = ?').get(result.lastInsertRowid);
+    audit(req, 'admin.payslip.created', { adminId: req.admin?.id, payslipId: item.id, employeeId: data.employeeId, period: data.period });
     res.status(201).json({ ok: true, message: 'Slip gaji disimpan.', item: withNetSalary(item) });
   } catch (err) {
     next(err);
@@ -2181,6 +2188,7 @@ app.put('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
       id
     );
     const item = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
+    audit(req, 'admin.payslip.updated', { adminId: req.admin?.id, payslipId: id, employeeId: data.employeeId, period: data.period });
     res.json({ ok: true, message: 'Slip gaji diperbarui.', item: withNetSalary(item) });
   } catch (err) {
     next(err);
@@ -2193,6 +2201,7 @@ app.delete('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
     const row = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
     if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
     db.prepare('DELETE FROM payslips WHERE id = ?').run(id);
+    audit(req, 'admin.payslip.deleted', { adminId: req.admin?.id, payslipId: id });
     res.json({ ok: true, message: 'Slip gaji dihapus.' });
   } catch (err) {
     next(err);
@@ -2361,6 +2370,7 @@ app.post('/api/admin/users', requireAdmin, requireSuperadmin, (req, res, next) =
       .prepare('INSERT INTO admins (username, name, password, role) VALUES (?, ?, ?, ?)')
       .run(username, name, hashPin(password), role);
     const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(result.lastInsertRowid);
+    audit(req, 'admin.user.created', { adminId: req.admin?.id, targetAdminId: admin.id, username, role });
     res.status(201).json({ user: publicAdmin(admin) });
   } catch (err) {
     next(err);
@@ -2417,6 +2427,7 @@ app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next
       );
     }
     const updated = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
+    audit(req, 'admin.user.updated', { adminId: req.admin?.id, targetAdminId: id, role: updated.role, active: Boolean(updated.active), passwordChanged: passwordHash !== target.password });
     res.json({ user: publicAdmin(updated) });
   } catch (err) {
     next(err);
@@ -2434,6 +2445,7 @@ app.delete('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, n
     }
     db.prepare('DELETE FROM admins WHERE id = ?').run(id);
     invalidateSessions((session) => session.role === 'admin' && session.adminId === id);
+    audit(req, 'admin.user.deleted', { adminId: req.admin?.id, targetAdminId: id, username: target.username });
     res.json({ ok: true, message: 'Akun admin dihapus.' });
   } catch (err) {
     next(err);
@@ -2468,6 +2480,7 @@ app.put('/api/admin/office', requireAdmin, (req, res, next) => {
        WHERE id = ?`
     ).run(name, lat, lng, radius, timezone, workStart, workEnd, office.id);
 
+    audit(req, 'admin.office.updated', { adminId: req.admin?.id, name, lat, lng, radius_m: radius, timezone, workStart, workEnd });
     res.json({ office: publicOffice(getOffice()) });
   } catch (err) {
     next(err);
@@ -2540,17 +2553,28 @@ app.use((err, req, res, next) => {
 
 const AUDIT_LOG = path.join(__dirname, 'data', 'audit.log');
 function audit(req, event, details = {}) {
+  const actorRole = req?.admin ? 'admin' : req?.session?.role || null;
+  const actorId = req?.admin?.id ?? req?.session?.employeeId ?? req?.session?.adminId ?? null;
   const entry = {
     ts: new Date().toISOString(),
     event,
-    ip: req.ip || null,
+    ip: req?.ip || null,
+    actorRole,
+    actorId,
     ...details,
   };
   try {
     fs.mkdirSync(path.dirname(AUDIT_LOG), { recursive: true });
     fs.appendFileSync(AUDIT_LOG, JSON.stringify(entry) + '\n');
   } catch {
-    /* audit log tidak boleh menggagalkan request */
+    /* audit log file tidak boleh menggagalkan request */
+  }
+  try {
+    db.prepare(
+      'INSERT INTO audit_logs (ts, actor_role, actor_id, event, ip, detail) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(entry.ts, actorRole, actorId, String(event), entry.ip, JSON.stringify(details || {}));
+  } catch {
+    /* audit log DB tidak boleh menggagalkan request */
   }
   console.info('[audit]', JSON.stringify(entry));
 }
