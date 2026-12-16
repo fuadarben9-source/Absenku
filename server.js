@@ -931,6 +931,7 @@ app.post('/api/login', (req, res, next) => {
     const employee = db.prepare('SELECT * FROM employees WHERE nip = ?').get(nip);
     if (!employee || !employee.active || !verifyPin(pin, employee.pin)) {
       noteLoginFailure(req);
+      audit(req, 'employee.login.failed', { nip });
       throw httpError(401, 'NIP atau PIN salah.');
     }
     clearLoginFailures(req);
@@ -938,6 +939,7 @@ app.post('/api/login', (req, res, next) => {
     endSession(req, res);
     const sid = createSession({ role: 'employee', employeeId: employee.id });
     res.cookie('absensiku_sid', sid, sessionCookieOptions(req, SESSION_TTL_MS));
+    audit(req, 'employee.login.success', { employeeId: employee.id, nip: employee.nip });
     res.json({ employee: publicEmployee(employee) });
   } catch (err) {
     next(err);
@@ -1040,6 +1042,7 @@ app.post('/api/auth/otp/verify', async (req, res, next) => {
     if (!verifyPin(code, row.code_hash)) {
       db.prepare('UPDATE login_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
       noteLoginFailure(req);
+      audit(req, 'employee.otp.failed', { email: maskEmail(email) });
       throw otpError();
     }
     // Konsumsi kode secara atomik: hanya satu request paralel yang boleh lolos.
@@ -1062,6 +1065,7 @@ app.post('/api/auth/otp/verify', async (req, res, next) => {
     endSession(req, res);
     const sid = createSession({ role: 'employee', employeeId: employee.id });
     res.cookie('absensiku_sid', sid, sessionCookieOptions(req, SESSION_TTL_MS));
+    audit(req, 'employee.otp.success', { employeeId: employee.id, email: maskEmail(email) });
     res.json({ employee: publicEmployee(employee) });
   } catch (err) {
     next(err);
@@ -1740,6 +1744,7 @@ app.post('/api/admin/login', (req, res, next) => {
     const admin = db.prepare('SELECT * FROM admins WHERE username = ?').get(username);
     if (!admin || !admin.active || !verifyPin(password, admin.password)) {
       noteLoginFailure(req);
+      audit(req, 'admin.login.failed', { username });
       throw httpError(401, 'Nama pengguna atau kata sandi salah.');
     }
     clearLoginFailures(req);
@@ -1750,6 +1755,7 @@ app.post('/api/admin/login', (req, res, next) => {
       ADMIN_SESSION_TTL_MS
     );
     res.cookie('absensiku_sid', sid, sessionCookieOptions(req, ADMIN_SESSION_TTL_MS));
+    audit(req, 'admin.login.success', { adminId: admin.id, username: admin.username, role: admin.role });
     res.json({
       ok: true,
       role: 'admin',
@@ -1786,6 +1792,7 @@ app.post('/api/admin/change-password', requireAdmin, async (req, res, next) => {
     }
 
     db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(hashPin(next_), admin.id);
+    audit(req, 'admin.password.changed', { adminId: admin.id, username: admin.username });
     invalidateSessions(
       (session) =>
         session.role === 'admin' &&
@@ -2234,6 +2241,7 @@ app.post('/api/admin/employees', requireAdmin, (req, res, next) => {
     const employee = db
       .prepare('SELECT id, nip, name, email, active FROM employees WHERE id = ?')
       .get(result.lastInsertRowid);
+    audit(req, 'admin.employee.created', { adminId: req.admin?.id, employeeId: employee.id, nip, email });
     res.status(201).json({ employee });
   } catch (err) {
     next(err);
@@ -2285,6 +2293,7 @@ app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
     const updated = db
       .prepare('SELECT id, nip, name, email, active, created_at FROM employees WHERE id = ?')
       .get(id);
+    audit(req, 'admin.employee.updated', { adminId: req.admin?.id, employeeId: id, active, pinReset: pinHash !== employee.pin, email });
     res.json({ employee: updated });
   } catch (err) {
     next(err);
@@ -2301,6 +2310,7 @@ app.delete('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
     invalidateSessions((session) => session.role === 'employee' && session.employeeId === id);
     if (total > 0) {
       db.prepare('UPDATE employees SET active = 0 WHERE id = ?').run(id);
+      audit(req, 'admin.employee.deactivated', { adminId: req.admin?.id, employeeId: id, nip: employee.nip });
       return res.json({
         ok: true,
         deactivated: true,
@@ -2308,6 +2318,7 @@ app.delete('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
       });
     }
     db.prepare('DELETE FROM employees WHERE id = ?').run(id);
+    audit(req, 'admin.employee.deleted', { adminId: req.admin?.id, employeeId: id, nip: employee.nip });
     return res.json({ ok: true, deleted: true, message: 'Karyawan dihapus.' });
   } catch (err) {
     return next(err);
@@ -2526,6 +2537,23 @@ app.use((err, req, res, next) => {
   }
   res.status(status).json({ error: message, ...extra });
 });
+
+const AUDIT_LOG = path.join(__dirname, 'data', 'audit.log');
+function audit(req, event, details = {}) {
+  const entry = {
+    ts: new Date().toISOString(),
+    event,
+    ip: req.ip || null,
+    ...details,
+  };
+  try {
+    fs.mkdirSync(path.dirname(AUDIT_LOG), { recursive: true });
+    fs.appendFileSync(AUDIT_LOG, JSON.stringify(entry) + '\n');
+  } catch {
+    /* audit log tidak boleh menggagalkan request */
+  }
+  console.info('[audit]', JSON.stringify(entry));
+}
 
 const useTls = Boolean(process.env.SSL_KEY && process.env.SSL_CERT);
 let server = app;

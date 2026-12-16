@@ -8,6 +8,8 @@
     "start": "node server.js",
     "start:env": "node --env-file-if-exists=.env server.js",
     "dev": "node --watch server.js",
+    "backup": "node scripts/backup.cjs",
+    "restore": "node scripts/restore.cjs",
     "worker:dev": "wrangler dev",
     "worker:deploy": "wrangler deploy",
     "worker:tail": "wrangler tail"
