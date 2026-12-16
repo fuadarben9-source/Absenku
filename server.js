@@ -31,6 +31,18 @@ const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 const app = express();
 app.disable('x-powered-by');
+app.set('etag', false);
+
+// Saat berada di balik reverse proxy/tunnel, percayai header X-Forwarded-* agar
+// req.ip (pembatasan login) dan skema URL (cookie Secure) sesuai koneksi asli.
+const trustProxy = String(process.env.TRUST_PROXY || '').trim();
+if (trustProxy) {
+  app.set(
+    'trust proxy',
+    trustProxy === 'true' ? 1 : /^\d+$/.test(trustProxy) ? Number(trustProxy) : trustProxy
+  );
+}
+
 app.use(express.json({ limit: '6mb' }));
 
 app.use((req, res, next) => {
@@ -41,6 +53,12 @@ app.use((req, res, next) => {
     'Content-Security-Policy',
     "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
   );
+  next();
+});
+
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Vary', 'Cookie');
   next();
 });
 
@@ -56,8 +74,15 @@ const sessions = new Map();
 
 function createSession(data, ttlMs = SESSION_TTL_MS) {
   const sid = crypto.randomBytes(24).toString('hex');
-  sessions.set(sid, { ...data, expiresAt: Date.now() + ttlMs });
+  sessions.set(sid, { ...data, sid, expiresAt: Date.now() + ttlMs });
   return sid;
+}
+
+/** Cabut semua sesi yang cocok setelah kredensial berubah atau akun dinonaktifkan. */
+function invalidateSessions(match) {
+  for (const [sid, session] of sessions) {
+    if (match(session)) sessions.delete(sid);
+  }
 }
 
 function parseCookies(header) {
@@ -68,7 +93,12 @@ function parseCookies(header) {
     if (index < 0) return;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) cookies[key] = decodeURIComponent(value);
+    if (!key) return;
+    try {
+      cookies[key] = decodeURIComponent(value);
+    } catch {
+      // Cookie dengan encoding rusak diabaikan, bukan menggagalkan request.
+    }
   });
   return cookies;
 }
@@ -90,12 +120,26 @@ setInterval(() => {
   for (const [sid, session] of sessions) {
     if (session.expiresAt <= now) sessions.delete(sid);
   }
+  for (const [ip, entry] of loginAttempts) {
+    if (entry.resetAt <= now) loginAttempts.delete(ip);
+  }
 }, 10 * 60 * 1000).unref();
 
 function endSession(req, res) {
   const session = getSession(req);
   if (session) sessions.delete(session.sid);
-  res.clearCookie('absensiku_sid', { path: '/' });
+  res.clearCookie('absensiku_sid', sessionCookieOptions(req, 0));
+}
+
+/** Opsi cookie sesi yang aman baik di HTTP lokal maupun HTTPS produksi. */
+function sessionCookieOptions(req, ttlMs) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: ttlMs,
+    secure: requestBaseUrl(req).startsWith('https://'),
+  };
 }
 
 const loginAttempts = new Map();
@@ -138,16 +182,34 @@ function publicAdmin(row) {
   };
 }
 
-/** Kata sandi bawaan untuk akun yang dikenal, atau null. */
-function defaultPasswordFor(admin) {
-  if (admin.username === 'superadmin') return process.env.SUPERADMIN_PASSWORD || 'superadmin123';
-  if (admin.username === 'admin') return process.env.ADMIN_PASSWORD || 'admin123';
+/** Kata sandi bawaan bawaan aplikasi (bukan nilai dari env), atau null. */
+function builtInPasswordFor(admin) {
+  if (admin.username === 'superadmin') return 'superadmin123';
+  if (admin.username === 'admin') return 'admin123';
   return null;
 }
 
-function usesDefaultPassword(admin) {
-  const fallback = defaultPasswordFor(admin);
-  return Boolean(fallback) && verifyPin(fallback, admin.password);
+function usesBuiltInPassword(admin) {
+  const builtIn = builtInPasswordFor(admin);
+  return Boolean(builtIn) && verifyPin(builtIn, admin.password);
+}
+
+// Produksi tidak boleh berjalan dengan kata sandi bawaan yang sudah publik.
+// Set ALLOW_DEFAULT_PASSWORDS=true hanya untuk demo tertutup.
+if (
+  process.env.NODE_ENV === 'production' &&
+  String(process.env.ALLOW_DEFAULT_PASSWORDS || '').toLowerCase() !== 'true'
+) {
+  const risky = db
+    .prepare("SELECT username FROM admins WHERE active = 1 AND username IN ('superadmin', 'admin')")
+    .all()
+    .filter(usesBuiltInPassword);
+  if (risky.length) {
+    throw new Error(
+      'Kata sandi admin bawaan masih digunakan. Ganti lewat Panel Admin atau set ' +
+        'SUPERADMIN_PASSWORD / ADMIN_PASSWORD sebelum menjalankan produksi.'
+    );
+  }
 }
 
 function publicOffice(row) {
@@ -330,14 +392,23 @@ function decodeGooglePayload(idToken) {
  * ID token diterima langsung dari endpoint token Google lewat HTTPS,
  * jadi cukup validasi klaim pentingnya (bukan tanda tangan JWT).
  */
-function verifyGooglePayload(payload, clientId) {
+function verifyGooglePayload(payload, clientId, expectedNonceHash = null) {
   if (!payload || typeof payload !== 'object') return null;
   const now = Math.floor(Date.now() / 1000);
   const issuer = String(payload.iss || '');
   if (issuer !== 'accounts.google.com' && issuer !== 'https://accounts.google.com') return null;
   if (String(payload.aud || '') !== clientId) return null;
   if (!Number.isFinite(Number(payload.exp)) || Number(payload.exp) <= now) return null;
+  const issuedAt = Number(payload.iat);
+  if (!Number.isFinite(issuedAt) || issuedAt > now + 60 || now - issuedAt > GOOGLE_STATE_TTL_MS / 1000) {
+    return null;
+  }
+  if (payload.nbf !== undefined && Number(payload.nbf) > now) return null;
   if (payload.email_verified !== true && payload.email_verified !== 'true') return null;
+  if (expectedNonceHash) {
+    const nonceHash = crypto.createHash('sha256').update(String(payload.nonce || '')).digest('hex');
+    if (nonceHash !== expectedNonceHash) return null;
+  }
   const email = normalizeEmail(payload.email);
   if (!email) return null;
   const domain = String(payload.hd || email.split('@')[1] || '').toLowerCase();
@@ -372,14 +443,27 @@ async function exchangeGoogleCode(code, redirectUri) {
   }
 }
 
-function googleCookieOptions(req) {
+function googleCookieOptions(req, ttlMs = GOOGLE_STATE_TTL_MS) {
   return {
     httpOnly: true,
     sameSite: 'lax',
     path: '/',
-    maxAge: GOOGLE_STATE_TTL_MS,
+    maxAge: ttlMs,
     secure: requestBaseUrl(req).startsWith('https://'),
   };
+}
+
+/** Cookie menyimpan state + hash nonce agar token Google tidak bisa dipakai ulang. */
+function googleStateValue(state, nonce) {
+  const nonceHash = crypto.createHash('sha256').update(nonce).digest('hex');
+  return `${state}.${nonceHash}`;
+}
+
+function readGoogleState(req) {
+  const raw = parseCookies(req.headers.cookie || '')[GOOGLE_STATE_COOKIE] || '';
+  const [state, nonceHash] = raw.split('.');
+  if (!/^[a-f0-9]{32}$/.test(state) || !/^[a-f0-9]{64}$/.test(nonceHash)) return null;
+  return { state, nonceHash };
 }
 
 function googleLoginFail(req, res, message) {
@@ -615,10 +699,24 @@ function sheetsConfig() {
   const savedUrl = getSetting(SHEETS_URL_KEY, '') || '';
   const savedToken = getSetting(SHEETS_TOKEN_KEY, '') || '';
   const envUrl = String(process.env.SHEETS_WEBHOOK_URL || '').trim();
+  const envToken = String(process.env.SHEETS_WEBHOOK_TOKEN || '');
+  const fromPanel = Boolean(savedUrl);
+  // URL dan token harus berasal dari sumber yang sama agar secret tidak
+  // terkirim ke webhook yang belum disetujui admin di panel.
+  const token = fromPanel ? savedToken : envToken;
+  const source = savedUrl ? 'panel' : envUrl ? 'secret' : 'none';
+  const tokenSource = fromPanel
+    ? savedToken
+      ? 'panel'
+      : 'none'
+    : envToken
+      ? 'secret'
+      : 'none';
   return {
     url: String(savedUrl || envUrl || '').trim(),
-    token: String(savedToken || process.env.SHEETS_WEBHOOK_TOKEN || ''),
-    source: savedUrl ? 'panel' : envUrl ? 'secret' : 'none',
+    token,
+    source,
+    tokenSource,
     savedUrl: String(savedUrl || ''),
     hasSavedToken: Boolean(savedToken),
   };
@@ -656,13 +754,22 @@ function buildSheetsPayload(from, to, origin) {
 }
 
 async function postToSheets(url, token, payload) {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...payload, token }),
-    redirect: 'follow',
-    signal: AbortSignal.timeout(15000),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, token }),
+      // Jangan ikuti redirect: body memuat token dan data absensi.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (error) {
+    throw exposedError(502, `Gagal menghubungi Google Sheets: ${error.message}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw exposedError(502, 'Google Sheets mengarahkan ulang permintaan. Periksa URL webhook.');
+  }
   const text = await response.text();
   let data = null;
   try {
@@ -671,10 +778,10 @@ async function postToSheets(url, token, payload) {
     /* respons bukan JSON */
   }
   if (!response.ok) {
-    throw httpError(502, `Google Sheets menolak permintaan (HTTP ${response.status}).`);
+    throw exposedError(502, `Google Sheets menolak permintaan (HTTP ${response.status}).`);
   }
   if (data && data.ok === false) {
-    throw httpError(502, `Google Sheets: ${data.error || 'permintaan ditolak.'}`);
+    throw exposedError(502, `Google Sheets: ${data.error || 'permintaan ditolak.'}`);
   }
   return data || { ok: true };
 }
@@ -721,11 +828,22 @@ function parsePeriod(value) {
 }
 
 function parseMoney(value, label) {
-  const num = Math.round(Number(value) || 0);
+  if (value === null || value === undefined || Array.isArray(value) || typeof value === 'boolean') {
+    throw httpError(400, `${label} tidak valid.`);
+  }
+  if (String(value).trim() === '') throw httpError(400, `${label} tidak valid.`);
+  const num = Math.round(Number(value));
   if (!Number.isFinite(num) || num < 0 || num > 1000000000000) {
     throw httpError(400, `${label} tidak valid.`);
   }
   return num;
+}
+
+function parseId(value) {
+  if (!/^\d+$/.test(String(value))) throw httpError(400, 'ID tidak valid.');
+  const id = Number(value);
+  if (!Number.isSafeInteger(id) || id <= 0) throw httpError(400, 'ID tidak valid.');
+  return id;
 }
 
 function parseText(value, label, { required = false, min = 0, max = 500 } = {}) {
@@ -797,12 +915,7 @@ app.post('/api/login', (req, res, next) => {
 
     endSession(req, res);
     const sid = createSession({ role: 'employee', employeeId: employee.id });
-    res.cookie('absensiku_sid', sid, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: SESSION_TTL_MS,
-    });
+    res.cookie('absensiku_sid', sid, sessionCookieOptions(req, SESSION_TTL_MS));
     res.json({ employee: publicEmployee(employee) });
   } catch (err) {
     next(err);
@@ -825,8 +938,15 @@ app.post('/api/auth/otp/request', async (req, res, next) => {
     const employee = db
       .prepare("SELECT * FROM employees WHERE email = ? AND email <> ''")
       .get(email);
-    if (!employee) throw httpError(404, 'Email belum terdaftar. Hubungi admin kantor.');
-    if (!employee.active) throw httpError(403, 'Akun tidak aktif. Hubungi admin kantor.');
+    const genericReply = () =>
+      res.json({
+        ok: true,
+        message: 'Jika email terdaftar, kode OTP telah dikirim.',
+        email_hint: maskEmail(email),
+        expires_in: Math.round(OTP_TTL_MS / 1000),
+      });
+    // Jangan beri tahu penyerang apakah email terdaftar atau akun aktif.
+    if (!employee || !employee.active) return genericReply();
 
     const now = Date.now();
     const last = db
@@ -848,6 +968,9 @@ app.post('/api/auth/otp/request', async (req, res, next) => {
     if (config.configured) {
       const { text, html } = otpEmailContent(code);
       await sendMail({ to: email, subject: 'Kode OTP login AbsenKu', text, html });
+    } else if (process.env.NODE_ENV === 'production') {
+      // Jangan pernah membocorkan kode login ke log produksi.
+      throw exposedError(503, 'Pengiriman email belum diaktifkan. Hubungi admin kantor.');
     } else {
       // Mode pengembangan: tanpa penyedia email, kode tampil di konsol server.
       console.log(`[AbsenKu] Kode OTP untuk ${email}: ${code}`);
@@ -861,7 +984,9 @@ app.post('/api/auth/otp/request', async (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       ok: true,
-      message: 'Kode OTP dikirim ke email Anda.',
+      message: config.configured
+        ? 'Kode OTP dikirim ke email Anda.'
+        : 'Mode pengembangan: kode OTP tampil di konsol server.',
       email_hint: maskEmail(email),
       expires_in: Math.round(OTP_TTL_MS / 1000),
     });
@@ -884,23 +1009,29 @@ app.post('/api/auth/otp/verify', async (req, res, next) => {
         'SELECT * FROM login_otps WHERE email = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
       )
       .get(email, now);
-    if (!row) throw httpError(401, 'Kode OTP tidak valid atau sudah kedaluwarsa. Minta kode baru.');
+    const otpError = () => httpError(401, 'Kode OTP tidak valid atau sudah kedaluwarsa.');
+    if (!row) throw otpError();
     if (Number(row.attempts) >= OTP_MAX_ATTEMPTS) {
       db.prepare('DELETE FROM login_otps WHERE id = ?').run(row.id);
-      throw httpError(429, 'Terlalu banyak percobaan. Minta kode baru.');
+      throw otpError();
     }
     if (!verifyPin(code, row.code_hash)) {
       db.prepare('UPDATE login_otps SET attempts = attempts + 1 WHERE id = ?').run(row.id);
       noteLoginFailure(req);
-      throw httpError(401, 'Kode OTP salah. Periksa kembali email Anda.');
+      throw otpError();
     }
+    // Konsumsi kode secara atomik: hanya satu request paralel yang boleh lolos.
+    const consumed = db
+      .prepare('DELETE FROM login_otps WHERE id = ? AND attempts < ?')
+      .run(row.id, OTP_MAX_ATTEMPTS);
+    if (!consumed.changes) throw otpError();
 
     const employee = db
       .prepare("SELECT * FROM employees WHERE email = ? AND email <> ''")
       .get(email);
     if (!employee || !employee.active) {
       db.prepare('DELETE FROM login_otps WHERE email = ?').run(email);
-      throw httpError(403, 'Akun tidak aktif. Hubungi admin kantor.');
+      throw otpError();
     }
 
     db.prepare('DELETE FROM login_otps WHERE email = ?').run(email);
@@ -908,12 +1039,7 @@ app.post('/api/auth/otp/verify', async (req, res, next) => {
 
     endSession(req, res);
     const sid = createSession({ role: 'employee', employeeId: employee.id });
-    res.cookie('absensiku_sid', sid, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: SESSION_TTL_MS,
-    });
+    res.cookie('absensiku_sid', sid, sessionCookieOptions(req, SESSION_TTL_MS));
     res.json({ employee: publicEmployee(employee) });
   } catch (err) {
     next(err);
@@ -934,7 +1060,8 @@ app.get('/api/auth/google/start', (req, res) => {
   }
 
   const state = crypto.randomBytes(16).toString('hex');
-  res.cookie(GOOGLE_STATE_COOKIE, state, googleCookieOptions(req));
+  const nonce = crypto.randomBytes(16).toString('hex');
+  res.cookie(GOOGLE_STATE_COOKIE, googleStateValue(state, nonce), googleCookieOptions(req));
 
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id', config.clientId);
@@ -942,6 +1069,7 @@ app.get('/api/auth/google/start', (req, res) => {
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('scope', 'openid email profile');
   url.searchParams.set('state', state);
+  url.searchParams.set('nonce', nonce);
   url.searchParams.set('prompt', 'select_account');
   return res.redirect(url.toString());
 });
@@ -953,11 +1081,13 @@ app.get('/api/auth/google/callback', async (req, res) => {
       return googleLoginFail(req, res, 'Login Google belum diaktifkan. Hubungi admin kantor.');
     }
 
+    const savedState = readGoogleState(req);
     const state = String(req.query.state || '');
-    const cookieState = parseCookies(req.headers.cookie || '')[GOOGLE_STATE_COOKIE] || '';
-    if (!state || !cookieState || state !== cookieState) {
+    if (!savedState || !state || state !== savedState.state) {
       return googleLoginFail(req, res, 'Sesi login Google kedaluwarsa. Silakan coba lagi.');
     }
+    // State sekali pakai: hapus lebih awal agar callback tidak bisa di-replay.
+    res.clearCookie(GOOGLE_STATE_COOKIE, googleCookieOptions(req, 0));
     if (req.query.error) {
       return googleLoginFail(req, res, 'Login Google dibatalkan.');
     }
@@ -968,7 +1098,11 @@ app.get('/api/auth/google/callback', async (req, res) => {
     }
 
     const idToken = await exchangeGoogleCode(code, googleRedirectUri(req));
-    const claims = verifyGooglePayload(decodeGooglePayload(idToken), config.clientId);
+    const claims = verifyGooglePayload(
+      decodeGooglePayload(idToken),
+      config.clientId,
+      savedState.nonceHash
+    );
     if (!claims) {
       return googleLoginFail(req, res, 'Verifikasi akun Google gagal. Silakan coba lagi.');
     }
@@ -992,12 +1126,7 @@ app.get('/api/auth/google/callback', async (req, res) => {
 
     endSession(req, res);
     const sid = createSession({ role: 'employee', employeeId: employee.id });
-    res.cookie('absensiku_sid', sid, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: SESSION_TTL_MS,
-    });
+    res.cookie('absensiku_sid', sid, sessionCookieOptions(req, SESSION_TTL_MS));
     res.clearCookie(GOOGLE_STATE_COOKIE, { path: '/' });
     return res.redirect('/');
   } catch (error) {
@@ -1131,7 +1260,7 @@ app.post('/api/attendance', requireEmployee, (req, res, next) => {
     const checkIn = mapRecord(updatedRows.find((item) => item.type === 'in'), tz);
     const checkOut = mapRecord(updatedRows.find((item) => item.type === 'out'), tz);
 
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const origin = requestBaseUrl(req);
     syncRangeToSheets(day, day, origin);
 
     res.status(201).json({
@@ -1285,7 +1414,7 @@ app.post('/api/expenses', requireEmployee, (req, res, next) => {
 
 app.delete('/api/expenses/:id', requireEmployee, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     if (!Number.isInteger(id) || id <= 0) throw httpError(400, 'ID tidak valid.');
     const row = db.prepare('SELECT * FROM expenses WHERE id = ? AND employee_id = ?').get(id, req.employee.id);
     if (!row) throw httpError(404, 'Catatan tidak ditemukan.');
@@ -1485,7 +1614,10 @@ function normalizeChatPayload(bodyIn) {
   let body = parseText(bodyIn?.body, 'Pesan', { required: kind === 'text', min: kind === 'text' ? 1 : 0, max: 1000 });
   let attachment = typeof bodyIn?.attachment === 'string' ? bodyIn.attachment : '';
   if (kind === 'image') {
-    if (!attachment.startsWith('data:image/')) throw httpError(400, 'Lampiran gambar tidak valid.');
+    // Batasi pada raster; SVG bisa menjalankan skrip saat dibuka di tab baru.
+    if (!/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(attachment)) {
+      throw httpError(400, 'Lampiran gambar harus JPG, PNG, atau WebP.');
+    }
     if (attachment.length > 2_000_000) throw httpError(400, 'Ukuran gambar maksimal 1,5 MB.');
     if (!body) body = '[Gambar]';
   } else if (kind.startsWith('call_')) {
@@ -1499,16 +1631,17 @@ function normalizeChatPayload(bodyIn) {
 }
 
 app.get('/api/chat', requireEmployee, (req, res) => {
-  const sinceId = Number(req.query.since_id || 0);
+  const sinceId = Math.max(0, Number(req.query.since_id) || 0);
+  // Karyawan hanya melihat percakapannya sendiri + siaran dari admin.
   const rows = db
     .prepare(
       `SELECT id, sender_role, sender_name, body, kind, attachment, created_at
        FROM chat_messages
-       WHERE id > ?
+       WHERE id > ? AND (employee_id = ? OR sender_role = 'admin')
        ORDER BY id DESC
        LIMIT 100`
     )
-    .all(sinceId);
+    .all(sinceId, req.employee.id);
   res.json({ items: rows.reverse().map(mapChat) });
 });
 
@@ -1594,17 +1727,12 @@ app.post('/api/admin/login', (req, res, next) => {
       { role: 'admin', adminId: admin.id, username: admin.username, adminRole: admin.role },
       ADMIN_SESSION_TTL_MS
     );
-    res.cookie('absensiku_sid', sid, {
-      httpOnly: true,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: ADMIN_SESSION_TTL_MS,
-    });
+    res.cookie('absensiku_sid', sid, sessionCookieOptions(req, ADMIN_SESSION_TTL_MS));
     res.json({
       ok: true,
       role: 'admin',
       admin: publicAdmin(admin),
-      must_change_password: password === defaultPasswordFor(admin),
+      must_change_password: usesBuiltInPassword(admin),
     });
   } catch (err) {
     next(err);
@@ -1615,7 +1743,7 @@ app.get('/api/admin/me', requireAdmin, (req, res) => {
   res.json({
     role: 'admin',
     admin: publicAdmin(req.admin),
-    must_change_password: usesDefaultPassword(req.admin),
+    must_change_password: usesBuiltInPassword(req.admin),
   });
 });
 
@@ -1636,6 +1764,12 @@ app.post('/api/admin/change-password', requireAdmin, async (req, res, next) => {
     }
 
     db.prepare('UPDATE admins SET password = ? WHERE id = ?').run(hashPin(next_), admin.id);
+    invalidateSessions(
+      (session) =>
+        session.role === 'admin' &&
+        session.adminId === admin.id &&
+        session.sid !== req.session.sid
+    );
     return res.json({
       ok: true,
       message: 'Kata sandi berhasil diganti.',
@@ -1668,7 +1802,7 @@ app.get('/api/admin/export', requireAdmin, (req, res, next) => {
     const { from, to, office } = readDateRange(req.query);
     const rows = attendanceRowsBetween(from, to);
     const groups = buildDailyGroups(rows, office.timezone);
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const origin = requestBaseUrl(req);
 
     const header = [
       'Tanggal',
@@ -1728,6 +1862,7 @@ app.get('/api/admin/sheets/status', requireAdmin, (req, res) => {
   res.json({
     configured: Boolean(config.url),
     source: config.source,
+    token_source: config.tokenSource,
     url: config.savedUrl,
     token_set: config.hasSavedToken,
   });
@@ -1740,6 +1875,7 @@ app.get('/api/admin/sheets/settings', requireAdmin, (req, res) => {
     token_set: config.hasSavedToken,
     configured: Boolean(config.url),
     source: config.source,
+    token_source: config.tokenSource,
   });
 });
 
@@ -1773,6 +1909,7 @@ app.put('/api/admin/sheets/settings', requireAdmin, (req, res, next) => {
       token_set: config.hasSavedToken,
       configured: Boolean(config.url),
       source: config.source,
+    token_source: config.tokenSource,
     });
   } catch (err) {
     next(err);
@@ -1804,7 +1941,7 @@ app.post('/api/admin/sync-sheets', requireAdmin, async (req, res, next) => {
       );
     }
     const { from, to } = readDateRange(req.query);
-    const origin = `${req.protocol}://${req.get('host')}`;
+    const origin = requestBaseUrl(req);
     const payload = buildSheetsPayload(from, to, origin);
     if (!payload.rows.length) {
       return res.json({
@@ -1848,7 +1985,7 @@ app.get('/api/admin/leaves', requireAdmin, (req, res, next) => {
 
 app.put('/api/admin/leaves/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const row = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
     if (!row) throw httpError(404, 'Pengajuan cuti tidak ditemukan.');
     const status = parseReviewStatus(req.body?.status);
@@ -1887,7 +2024,7 @@ app.get('/api/admin/overtime', requireAdmin, (req, res, next) => {
 
 app.put('/api/admin/overtime/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const row = db.prepare('SELECT * FROM overtime_requests WHERE id = ?').get(id);
     if (!row) throw httpError(404, 'Pengajuan lembur tidak ditemukan.');
     const status = parseReviewStatus(req.body?.status);
@@ -1987,7 +2124,7 @@ app.post('/api/admin/payslips', requireAdmin, (req, res, next) => {
 
 app.put('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const row = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
     if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
     const data = validatePayslipBody(req.body);
@@ -2023,7 +2160,7 @@ app.put('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
 
 app.delete('/api/admin/payslips/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const row = db.prepare('SELECT * FROM payslips WHERE id = ?').get(id);
     if (!row) throw httpError(404, 'Slip gaji tidak ditemukan.');
     db.prepare('DELETE FROM payslips WHERE id = ?').run(id);
@@ -2083,7 +2220,7 @@ app.post('/api/admin/employees', requireAdmin, (req, res, next) => {
 
 app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const employee = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
     if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
 
@@ -2120,6 +2257,9 @@ app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
       email,
       id
     );
+    if (!active || pinHash !== employee.pin) {
+      invalidateSessions((session) => session.role === 'employee' && session.employeeId === id);
+    }
     const updated = db
       .prepare('SELECT id, nip, name, email, active, created_at FROM employees WHERE id = ?')
       .get(id);
@@ -2131,11 +2271,12 @@ app.put('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
 
 app.delete('/api/admin/employees/:id', requireAdmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const employee = db.prepare('SELECT * FROM employees WHERE id = ?').get(id);
     if (!employee) throw httpError(404, 'Karyawan tidak ditemukan.');
 
     const total = db.prepare('SELECT COUNT(*) AS total FROM attendance WHERE employee_id = ?').get(id).total;
+    invalidateSessions((session) => session.role === 'employee' && session.employeeId === id);
     if (total > 0) {
       db.prepare('UPDATE employees SET active = 0 WHERE id = ?').run(id);
       return res.json({
@@ -2195,7 +2336,7 @@ app.post('/api/admin/users', requireAdmin, requireSuperadmin, (req, res, next) =
 
 app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const target = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
     if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
 
@@ -2234,6 +2375,14 @@ app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next
       active,
       id
     );
+    if (passwordHash !== target.password || !active || role !== target.role) {
+      invalidateSessions(
+        (session) =>
+          session.role === 'admin' &&
+          session.adminId === id &&
+          session.sid !== req.session.sid
+      );
+    }
     const updated = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
     res.json({ user: publicAdmin(updated) });
   } catch (err) {
@@ -2243,7 +2392,7 @@ app.put('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next
 
 app.delete('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, next) => {
   try {
-    const id = Number(req.params.id);
+    const id = parseId(req.params.id);
     const target = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
     if (!target) throw httpError(404, 'Akun admin tidak ditemukan.');
     if (target.id === req.admin.id) throw httpError(400, 'Anda tidak dapat menghapus akun sendiri.');
@@ -2251,6 +2400,7 @@ app.delete('/api/admin/users/:id', requireAdmin, requireSuperadmin, (req, res, n
       throw httpError(400, 'Minimal harus ada satu akun superadmin yang aktif.');
     }
     db.prepare('DELETE FROM admins WHERE id = ?').run(id);
+    invalidateSessions((session) => session.role === 'admin' && session.adminId === id);
     res.json({ ok: true, message: 'Akun admin dihapus.' });
   } catch (err) {
     next(err);
@@ -2305,7 +2455,13 @@ app.use('/uploads', (req, res, next) => {
     }
   }
   return next();
-}, express.static(UPLOAD_DIR, { maxAge: '7d', fallthrough: false }));
+}, express.static(UPLOAD_DIR, {
+  fallthrough: false,
+  setHeaders(res) {
+    // Foto bersifat privat: jangan simpan di cache browser/disk.
+    res.setHeader('Cache-Control', 'private, no-store');
+  },
+}));
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 app.use(express.static(PUBLIC_DIR, {

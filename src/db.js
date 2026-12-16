@@ -162,16 +162,21 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_expenses_employee_day ON expenses (employee_id, day DESC, id DESC);
 `);
 
-  // Migrasi kolom chat (aman jika sudah ada)
-  for (const col of [
-    "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
-    "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''",
-  ]) {
-    try { db.exec(col); } catch (e) { /* kolom sudah ada */ }
+  // Migrasi kolom: cek dulu supaya error serius (DB terkunci/corrupt) tidak tertelan.
+  function ensureColumn(table, column, ddl) {
+    const has = () => db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
+    if (has()) return;
+    try {
+      db.exec(ddl);
+    } catch (error) {
+      if (!has()) throw error;
+    }
   }
 
-  // Migrasi kolom email karyawan untuk login OTP (aman jika sudah ada).
-  try { db.exec("ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''"); } catch (e) { /* kolom sudah ada */ }
+  ensureColumn('chat_messages', 'kind', "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'");
+  ensureColumn('chat_messages', 'attachment', "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
+  ensureColumn('employees', 'email', "ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''");
+
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_email
       ON employees (lower(email)) WHERE email <> '';
@@ -224,6 +229,9 @@ function seedAdmins() {
     },
   ];
 
+  const builtInPasswords = { superadmin: 'superadmin123', admin: 'admin123' };
+  const forceSync = String(process.env.SYNC_ADMIN_PASSWORD_FROM_ENV || '').toLowerCase() === 'true';
+
   for (const item of seeds) {
     const existing = db.prepare('SELECT * FROM admins WHERE username = ?').get(item.username);
     if (!existing) {
@@ -235,10 +243,14 @@ function seedAdmins() {
       );
       continue;
     }
-    // Kata sandi disinkronkan dari env hanya jika variabelnya diisi eksplisit.
-    if (process.env[item.syncEnv]) {
+    // Env hanya menimpa kata sandi bawaan yang masih aktif, sehingga akun yang
+    // sudah diganti lewat panel tidak tiba-tiba kembali ke nilai env lama.
+    // Set SYNC_ADMIN_PASSWORD_FROM_ENV=true bila memang ingin perilaku lama.
+    const envPassword = process.env[item.syncEnv];
+    const stillBuiltIn = verifyPin(builtInPasswords[item.username], existing.password);
+    if (envPassword && (forceSync || stillBuiltIn)) {
       db.prepare('UPDATE admins SET password = ?, role = ?, active = 1 WHERE id = ?').run(
-        hashPin(item.password),
+        hashPin(envPassword),
         item.role,
         existing.id
       );
@@ -264,7 +276,10 @@ function seed() {
   }
 
   const employeeCount = db.prepare('SELECT COUNT(*) AS total FROM employees').get().total;
-  if (!employeeCount) {
+  const allowDemo =
+    process.env.NODE_ENV !== 'production' ||
+    String(process.env.ALLOW_DEMO_DATA || '').toLowerCase() === 'true';
+  if (!employeeCount && allowDemo) {
     const insert = db.prepare(
       'INSERT INTO employees (nip, name, pin, role) VALUES (?, ?, ?, ?)'
     );

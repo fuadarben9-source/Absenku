@@ -1,6 +1,6 @@
 'use strict';
 
-import { hashPassword } from './lib.js';
+import { hashPassword, verifyPassword } from './lib.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS offices (
@@ -217,19 +217,27 @@ export function ensureReady(env) {
   return readyPromise;
 }
 
-async function ensureChatColumns(env) {
-  for (const sql of [
-    "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'",
-    "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''",
-  ]) {
-    try { await run(env, sql); } catch (e) { /* column exists */ }
+async function hasColumn(env, table, column) {
+  const rows = await all(env, `PRAGMA table_info(${table})`);
+  return rows.some((row) => row.name === column);
+}
+
+async function ensureColumn(env, table, column, sql) {
+  if (await hasColumn(env, table, column)) return;
+  try {
+    await run(env, sql);
+  } catch (error) {
+    if (!(await hasColumn(env, table, column))) throw error;
   }
 }
 
+async function ensureChatColumns(env) {
+  await ensureColumn(env, 'chat_messages', 'kind', "ALTER TABLE chat_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'text'");
+  await ensureColumn(env, 'chat_messages', 'attachment', "ALTER TABLE chat_messages ADD COLUMN attachment TEXT NOT NULL DEFAULT ''");
+}
+
 async function ensureEmployeeEmail(env) {
-  try {
-    await run(env, "ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''");
-  } catch (e) { /* column exists */ }
+  await ensureColumn(env, 'employees', 'email', "ALTER TABLE employees ADD COLUMN email TEXT NOT NULL DEFAULT ''");
   await run(
     env,
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_email ON employees (lower(email)) WHERE email <> ''"
@@ -249,18 +257,29 @@ async function setup(env) {
   await seed(env);
 }
 
-async function ensureAdmin(env, username, name, password, role) {
-  const existing = await first(env, 'SELECT id FROM admins WHERE username = ?', username);
-  if (existing) return;
-  const hash = await hashPassword(password);
-  await run(
-    env,
-    'INSERT OR IGNORE INTO admins (username, name, password, role) VALUES (?, ?, ?, ?)',
-    username,
-    name,
-    hash,
-    role
-  );
+async function ensureAdmin(env, username, name, envPassword, builtIn, role) {
+  const existing = await first(env, 'SELECT id, password FROM admins WHERE username = ?', username);
+  if (!existing) {
+    const hash = await hashPassword(envPassword || builtIn);
+    await run(
+      env,
+      'INSERT OR IGNORE INTO admins (username, name, password, role) VALUES (?, ?, ?, ?)',
+      username,
+      name,
+      hash,
+      role
+    );
+    return;
+  }
+  // Secret dari environment hanya menimpa kata sandi bawaan yang masih aktif.
+  if (envPassword && (await verifyPassword(builtIn, existing.password))) {
+    await run(
+      env,
+      'UPDATE admins SET password = ? WHERE id = ?',
+      await hashPassword(envPassword),
+      existing.id
+    );
+  }
 }
 
 async function seed(env) {
@@ -292,12 +311,6 @@ async function seed(env) {
     ]);
   }
 
-  await ensureAdmin(
-    env,
-    'superadmin',
-    'Super Admin',
-    env.SUPERADMIN_PASSWORD || 'superadmin123',
-    'superadmin'
-  );
-  await ensureAdmin(env, 'admin', 'Admin', env.ADMIN_PASSWORD || 'admin123', 'admin');
+  await ensureAdmin(env, 'superadmin', 'Super Admin', env.SUPERADMIN_PASSWORD, 'superadmin123', 'superadmin');
+  await ensureAdmin(env, 'admin', 'Admin', env.ADMIN_PASSWORD, 'admin123', 'admin');
 }

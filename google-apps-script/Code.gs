@@ -8,7 +8,7 @@
  * Cara pasang (ringkas — detail di README):
  * 1. Buka spreadsheet → Ekstensi → Apps Script.
  * 2. Ganti isi Code.gs dengan file ini, lalu Simpan.
- * 3. (Disarankan) Project Settings → Script Properties → tambah TOKEN
+ * 3. (WAJIB) Project Settings → Script Properties → tambah TOKEN
  *    dengan nilai acak (mis. hasil `openssl rand -hex 24`).
  * 4. Deploy → New deployment → Web app.
  *    - Execute as: Me
@@ -61,8 +61,8 @@ function doPost(e) {
     }
 
     var expectedToken = PropertiesService.getScriptProperties().getProperty('TOKEN');
-    if (expectedToken && String(payload.token || '') !== expectedToken) {
-      return json_({ ok: false, error: 'Token tidak valid.' });
+    if (!expectedToken || String(payload.token || '') !== expectedToken) {
+      return json_({ ok: false, error: 'Token webhook wajib diisi dan harus valid.' });
     }
 
     if (!payload.rows || !payload.rows.length) {
@@ -93,7 +93,7 @@ function doPost(e) {
     var appendedIndex = {};
 
     payload.rows.forEach(function (row) {
-      var values = row.slice(0, HEADERS.length - 1).concat([stamp]);
+      var values = row.slice(0, HEADERS.length - 1).concat([stamp]).map(safeValue_);
       var key = keyFor_(values[0], values[2], tz);
       if (key && rowIndex[key]) {
         sheet.getRange(rowIndex[key], 1, 1, HEADERS.length).setValues([values]);
@@ -138,6 +138,13 @@ function ensureHeader_(sheet) {
   headerRange.setFontColor('#ffffff');
   sheet.setFrozenRows(1);
   sheet.autoResizeColumns(1, HEADERS.length);
+}
+
+/** Cegah nilai yang diawali rumus dieksekusi sebagai formula di spreadsheet. */
+function safeValue_(value) {
+  if (typeof value !== 'string') return value;
+  if (/^[=+@\t\r]/.test(value) || /^-\s*[^\d.]/.test(value)) return "'" + value;
+  return value;
 }
 
 /** Kunci baris: tanggal + NIP, dengan tanggal dinormalkan menjadi YYYY-MM-DD. */

@@ -146,7 +146,10 @@ function removeUpload(publicPath) {
 }
 
 function escapeCsv(value) {
-  const str = value === null || value === undefined ? '' : String(value);
+  let str = value === null || value === undefined ? '' : String(value);
+  // Cegah formula injection saat CSV dibuka di Excel/Sheets.
+  // Tanda minus pada angka (mis. latitude) sengaja tidak di-escape.
+  if (/^[=+@\t\r]/.test(str) || /^-\s*[^\d.]/.test(str)) str = `'${str}`;
   if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
   return str;
 }

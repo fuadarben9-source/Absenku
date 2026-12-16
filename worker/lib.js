@@ -96,7 +96,10 @@ export function haversine(lat1, lon1, lat2, lon2) {
 }
 
 export function escapeCsv(value) {
-  const str = value === null || value === undefined ? '' : String(value);
+  let str = value === null || value === undefined ? '' : String(value);
+  // Cegah formula injection saat CSV dibuka di Excel/Sheets.
+  // Tanda minus pada angka (mis. latitude) sengaja tidak di-escape.
+  if (/^[=+@\t\r]/.test(str) || /^-\s*[^\d.]/.test(str)) str = `'${str}`;
   if (/[",\n\r]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
   return str;
 }
@@ -110,6 +113,11 @@ export function randomHex(bytes = 16) {
 
 function toHex(bytes) {
   return [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+export async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', enc.encode(String(text ?? '')));
+  return toHex(new Uint8Array(digest));
 }
 
 function fromHex(hex) {
@@ -173,7 +181,12 @@ export function parseCookies(header) {
     if (index < 0) return;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) cookies[key] = decodeURIComponent(value);
+    if (!key) return;
+    try {
+      cookies[key] = decodeURIComponent(value);
+    } catch {
+      // Cookie dengan encoding rusak diabaikan, bukan menggagalkan request.
+    }
   });
   return cookies;
 }
