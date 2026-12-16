@@ -417,7 +417,7 @@ uploads/             Foto selfie Node (dibuat otomatis)
 - Backup manual: hentikan server, lalu salin folder `data/` dan `uploads/`.
 - Restore: hentikan server, jalankan `npm run restore -- --from backups/<timestamp> --force`, lalu jalankan server lagi.
 - Reset total: hentikan server, hapus `data/` dan `uploads/`, jalankan ulang - data demo akan dibuat kembali.
-- Audit log aksi penting (login gagal/sukses, ganti sandi, perubahan karyawan): `data/audit.log` (JSON lines).
+- Audit log aksi penting (login/OTP gagal-sukses, ganti sandi, perubahan karyawan/admin, pengaturan kantor/sheets/slip gaji/cuti/lembur): `data/audit.log` (JSON lines) dan tabel SQLite `audit_logs`.
 
 Sesi login versi Node disimpan di SQLite (`data/absensi.db`, tabel `sessions`), jadi sesi tetap aktif saat server restart selama belum kedaluwarsa.
 
