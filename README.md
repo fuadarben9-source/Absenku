@@ -413,10 +413,13 @@ uploads/             Foto selfie Node (dibuat otomatis)
 **Versi Node**
 - Database: `data/absensi.db` (mode WAL, file `*.db-wal`/`*.db-shm` ikut dibuat).
 - Foto: `uploads/`.
-- Backup: hentikan server, salin folder `data/` dan `uploads/`.
-- Reset total: hentikan server, hapus `data/` dan `uploads/`, jalankan ulang — data demo akan dibuat kembali.
+- Backup cepat (aman saat DB aktif): `npm run backup` (hasil di `backups/<timestamp>/`, berisi salinan DB + `uploads/` + `manifest.json`).
+- Backup manual: hentikan server, lalu salin folder `data/` dan `uploads/`.
+- Restore: hentikan server, jalankan `npm run restore -- --from backups/<timestamp> --force`, lalu jalankan server lagi.
+- Reset total: hentikan server, hapus `data/` dan `uploads/`, jalankan ulang - data demo akan dibuat kembali.
+- Audit log aksi penting (login gagal/sukses, ganti sandi, perubahan karyawan): `data/audit.log` (JSON lines).
 
-Sesi login versi Node disimpan di memori, jadi semua pengguna akan logout saat server di-restart.
+Sesi login versi Node disimpan di SQLite (`data/absensi.db`, tabel `sessions`), jadi sesi tetap aktif saat server restart selama belum kedaluwarsa.
 
 **Versi Cloudflare**
 - Database: D1 (`wrangler d1 execute absenku --remote --command "..."`).
