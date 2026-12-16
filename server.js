@@ -70,18 +70,42 @@ app.get('/api/health', (req, res) => {
 /* Sesi & autentikasi                                                  */
 /* ------------------------------------------------------------------ */
 
-const sessions = new Map();
-
 function createSession(data, ttlMs = SESSION_TTL_MS) {
   const sid = crypto.randomBytes(24).toString('hex');
-  sessions.set(sid, { ...data, sid, expiresAt: Date.now() + ttlMs });
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO sessions (id, role, employee_id, admin_id, admin_role, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(
+    sid,
+    data.role,
+    data.employeeId ?? null,
+    data.adminId ?? null,
+    data.adminRole ?? null,
+    now + ttlMs,
+    now
+  );
   return sid;
+}
+
+function sessionRowToObject(row) {
+  if (!row) return null;
+  return {
+    sid: row.id,
+    role: row.role,
+    employeeId: row.employee_id ?? undefined,
+    adminId: row.admin_id ?? undefined,
+    adminRole: row.admin_role ?? undefined,
+    expiresAt: row.expires_at,
+  };
 }
 
 /** Cabut semua sesi yang cocok setelah kredensial berubah atau akun dinonaktifkan. */
 function invalidateSessions(match) {
-  for (const [sid, session] of sessions) {
-    if (match(session)) sessions.delete(sid);
+  const rows = db.prepare('SELECT * FROM sessions').all();
+  const del = db.prepare('DELETE FROM sessions WHERE id = ?');
+  for (const row of rows) {
+    const session = sessionRowToObject(row);
+    if (session && match(session)) del.run(row.id);
   }
 }
 
@@ -106,20 +130,18 @@ function parseCookies(header) {
 function getSession(req) {
   const sid = req.headers.cookie ? parseCookies(req.headers.cookie).absensiku_sid : null;
   if (!sid) return null;
-  const session = sessions.get(sid);
-  if (!session) return null;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(sid);
+  const row = db.prepare('SELECT * FROM sessions WHERE id = ?').get(sid);
+  if (!row) return null;
+  if (Number(row.expires_at) <= Date.now()) {
+    db.prepare('DELETE FROM sessions WHERE id = ?').run(sid);
     return null;
   }
-  return { sid, ...session };
+  return sessionRowToObject(row);
 }
 
 setInterval(() => {
   const now = Date.now();
-  for (const [sid, session] of sessions) {
-    if (session.expiresAt <= now) sessions.delete(sid);
-  }
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   for (const [ip, entry] of loginAttempts) {
     if (entry.resetAt <= now) loginAttempts.delete(ip);
   }
@@ -127,7 +149,7 @@ setInterval(() => {
 
 function endSession(req, res) {
   const session = getSession(req);
-  if (session) sessions.delete(session.sid);
+  if (session) db.prepare('DELETE FROM sessions WHERE id = ?').run(session.sid);
   res.clearCookie('absensiku_sid', sessionCookieOptions(req, 0));
 }
 

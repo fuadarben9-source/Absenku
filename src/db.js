@@ -160,6 +160,20 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_expenses_employee_day ON expenses (employee_id, day DESC, id DESC);
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('employee', 'admin')),
+    employee_id INTEGER,
+    admin_id INTEGER,
+    admin_role TEXT,
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions (expires_at);
+  CREATE INDEX IF NOT EXISTS idx_sessions_employee ON sessions (employee_id);
+  CREATE INDEX IF NOT EXISTS idx_sessions_admin ON sessions (admin_id);
 `);
 
   // Migrasi kolom: cek dulu supaya error serius (DB terkunci/corrupt) tidak tertelan.
